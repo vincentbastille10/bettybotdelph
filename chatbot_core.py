@@ -123,7 +123,7 @@ def promo_septembre_active() -> bool:
 
 PROMO_MSG = (
     "**En septembre : 1 cours d’essai gratuit** par personne (places limitées). "
-    "Réservation obligatoire via le lien *Inscription* du site ou WhatsApp. "
+    "Réservation obligatoire sur la page d’inscription : https://www.dansedelphineletort.com/inscription (ou via WhatsApp). "
     "L’essai n’engage pas ; si vous poursuivez, le règlement intérieur s’applique."
 )
 
@@ -233,7 +233,7 @@ def get_bot_response(user_input: str) -> str:
             system_msg += (
                 "\nIMPORTANT (période courante) : En septembre, proposer proactivement l’offre "
                 "« 1 cours d’essai gratuit par personne ». Rappeler que la réservation est obligatoire "
-                "via le lien Inscription (places limitées)."
+                "sur la page https://www.dansedelphineletort.com/inscription (places limitées)."
             )
 
         context_block = ""

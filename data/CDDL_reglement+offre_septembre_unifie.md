@@ -14,7 +14,7 @@
 
 ## Comment réserver ?
 1. Choisissez votre cours (Classique, Street Jazz, Soul Jazz, etc.).
-2. Réservez via le **lien Inscription** sur le site ou **WhatsApp**.
+2. Réservez sur la **page d’inscription** : https://www.dansedelphineletort.com/inscription (ou par **WhatsApp**).
 3. Venez **10 minutes en avance** avec une tenue adaptée à la discipline.
 
 ## Conditions
@@ -42,7 +42,7 @@
 - Saison de septembre à juin, basée sur **33 semaines de cours** (pas de cours pendant les vacances scolaires).
 - **Engagement à l’année** : une année commencée est due. Aucun remboursement, y compris en cas d’événement indépendant de la volonté du centre (épidémie, météo, etc.).
 - Annulation possible uniquement en cas **d’arrêt médical de 6 mois minimum** (sur présentation d’un certificat).
-- Inscription validée après **formulaire en ligne** (lien envoyé sur demande) + **droits d’inscription** (30 € individuel / 40 € famille) + **mise en place du paiement des cours**.
+- Inscription validée après **formulaire en ligne** (https://www.dansedelphineletort.com/inscription) + **droits d’inscription** (30 € individuel / 40 € famille) + **mise en place du paiement des cours**.
 - Paiement des cours :  
   - **Prélèvement SEPA** (3 mensualités d’août à octobre), **ou**  
   - **Virement unique** (RIB sur demande).  

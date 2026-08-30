@@ -178,7 +178,7 @@ def promo_septembre_active() -> bool:
 
 PROMO_MSG = (
     "**En septembre : 1 cours d’essai gratuit** par personne (places limitées). "
-    "Réservation obligatoire via le lien *Inscription* (ou à l’accueil). "
+    "Réservation obligatoire sur la page d’inscription : https://www.dansedelphineletort.com/inscription (ou à l’accueil). "
     "L’essai n’engage pas ; si vous poursuivez, le règlement intérieur s’applique."
 )
 
