@@ -29,6 +29,7 @@ else:
 BASE = "https://www.dansedelphineletort.com"
 URLS = {
     "accueil": f"{BASE}/",
+    "inscription": f"{BASE}/inscription",
     "planning": f"{BASE}/cours",   # le planning est présenté sur /cours
     "tarifs": f"{BASE}/tarifs",
     "cours": f"{BASE}/cours",
@@ -234,9 +235,9 @@ def quick_course_answer(user_text: str) -> str | None:
     if fuzzy_has(t, KPOP_TERMS, threshold=0.40):
         return KPOP_REPLY
 
-    # Inscription → bulle Wix
+    # Inscription → page d'inscription du site
     if fuzzy_has(t, INSCRIPTION_TERMS, threshold=0.40):
-        return "💡 Pour vous inscrire rapidement, cliquez sur **la petite bulle bleue en bas à droite**."
+        return f"💡 Pour vous inscrire, tout se passe sur la page d'inscription du site :\n\n[S'inscrire en ligne]({URLS['inscription']})"
 
     # Tenues → Petit Rat
     if fuzzy_has(t, CLOTHES_TERMS, threshold=0.40):
@@ -295,7 +296,7 @@ def remove_ai_meta(reply: str) -> str:
         return "Je suis Betty 😊. Je préfère vérifier pour bien vous répondre."
     return reply
 
-WIX_BULLE = "💡 Pour vous inscrire rapidement, cliquez sur **la petite bulle bleue en bas à droite**."
+WIX_BULLE = f"💡 Pour vous inscrire, rendez-vous sur la page d'inscription : [S'inscrire en ligne]({URLS['inscription']})"
 def bulle_cta(text: str, user_text: str, force: bool = False) -> str:
     if force or fuzzy_has(user_text, INSCRIPTION_TERMS):
         if WIX_BULLE not in text:
