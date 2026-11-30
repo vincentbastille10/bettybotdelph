@@ -194,6 +194,7 @@
         (_m, text, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`);
     }
 
+    let lead = null;
     async function send(){
       const text = inp.value.trim();
       if(!text) return;
@@ -205,11 +206,12 @@
         const res = await fetch('/chat', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ question: text })
+          body: JSON.stringify({ question: text, lead: lead })
         });
         const data = await res.json();
         thinking.classList.remove('on');
 
+        lead = data.lead || null;  // parcours « rappel » en cours (nom, prénom, tél, email)
         const reply = data.reply || data.response || data.message || 'Désolée, je n’ai pas compris.';
         append('bot', mdToHtml(reply));
       }catch(e){

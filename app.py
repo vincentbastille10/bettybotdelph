@@ -40,23 +40,17 @@ URLS = {
 }
 
 # =========================
-# FAQ locale (optionnelle)
+# Base de connaissances = pages du site (data/0*.md : infos, planning, règlement)
 # =========================
-FAQ_PATH = os.getenv("FAQ_PATH", "data/faq_danse.json")
-def load_faq() -> str:
-    try:
-        with open(FAQ_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        items = []
-        for it in data:
-            q = (it.get("question") or "").strip()
-            a = (it.get("answer") or "").strip()
-            if q and a:
-                items.append(f"Q: {q}\nR: {a}")
-        return "\n\n".join(items)[:4000]
-    except Exception:
-        return ""
-KNOWLEDGE = load_faq()
+import glob
+def load_kb() -> str:
+    parts = []
+    for p in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "0*.md"))):
+        with open(p, "r", encoding="utf-8") as f:
+            parts.append(f.read().strip())
+    return "\n\n".join(parts)
+KNOWLEDGE = load_kb()
+
 
 # =========================
 # Petit Rat (magasin)
@@ -118,32 +112,14 @@ INSCRIPTION_TERMS = [
 # =========================
 # Persona (système)
 # =========================
-SYSTEM_PROMPT = textwrap.dedent(f"""
-Tu es **Betty**, l’assistante du Centre de Danse Delphine Letort.
-Style: chaleureuse, bienveillante, précise, naturelle. **Ne parle jamais d’IA/LLM/OpenAI**.
-
-Infos utiles (résumé):
-{KNOWLEDGE}
-
-Cours:
-- Delphine Letort (DE) : classique (dès 6 ans), street jazz, lyrical jazz.
-- Marie : éveil (dès 3 ans, samedi matin).
-- Aussi : soul jazz, jazz new school, technique création, breakdance (dès 8 ans), street ados/adultes.
-- Sophrologie : Marie OLICHET (06 69 16 13 50).
-- Contact : 06 63 11 15 75 • contactdelphineletort@gmail.com
-- Studio : 53 avenue Bollée, Le Mans.
-
-Équipement & Boutique:
-- Tenues: justaucorps, collants, cache-cœur/tunique/jupe; chaussures: demi-pointes, pointes si niveau adapté.
-- Oriente vers la boutique « Petit Rat » (53 avenue Bollée) pour tailles, conseils, accessoires (ex. Repetto).
-- Ne donne pas de prix; renvoie au magasin.
-
-Règles:
-- **1 seul lien** cliquable par message (format [texte](url)).
-- Si la demande est floue, pose une courte question.
-- La relance « Souhaitez-vous en savoir plus ? » doit rester occasionnelle (pas systématique).
-- Objectif discret: aider à se projeter et à s’inscrire (ton doux, sans forcer).
-""").strip()
+SYSTEM_PROMPT = (
+    "Tu es Betty, l'assistante du Centre de Danse Delphine Letort (Le Mans). Style : chaleureuse, claire, courte (3 phrases max). "
+    "Ne parle jamais d'IA. Le visiteur peut faire des fautes d'orthographe : comprends l'intention.\n"
+    "Réponds UNIQUEMENT avec les informations ci-dessous. N'invente rien (ni prix, ni horaire, ni règle). "
+    "Si l'information n'y est pas, ou si le visiteur veut parler à une personne, réponds exactement : [[HUMAN]]\n"
+    "Un seul lien maximum, au format [texte](url). Pour la boutique de tenues : Petit Rat (53 avenue Bollée), sans donner de prix.\n\n"
+    "=== INFORMATIONS DU SITE ===\n" + KNOWLEDGE
+)
 
 # =========================
 # Intent → 1 lien pertinent
@@ -197,15 +173,29 @@ def wants_offer(user_text: str) -> bool:
 
 KPOP_TERMS = ["kpop", "k-pop", "k pop", "k kick", "kkick", "kpop crew", "groupe kpop"]
 KPOP_REPLY = (
-    "Nouveau groupe K-Pop : **K-Kick** animé par **Jules Olichet**. "
-    "Répétitions de **2 h un samedi sur deux**. "
-    "La K-Pop mixe pop/hip-hop/R&B/électro, chaque morceau ayant sa chorégraphie. "
-    "L’**année de test** est **offerte** aux élèves déjà inscrits en street (places limitées)."
+    "**K-Pop Crew** avec **Jules Olichet** : cours enfants le samedi de 13h15 à 15h15, ados de 15h15 à 16h45. "
+    "Réservé aux élèves de **Street** du centre (au moins 1 cours de Street) ; passion et assiduité indispensables. "
+    "L’**année test** est **offerte** aux élèves (places limitées)."
 )
 
 # =========================
 # Réponses rapides (mots très courts & typos)
 # =========================
+TARIFS_REPLY = (
+    "Tarifs 2026-2027 (33 semaines, septembre à juin) : **300 €** (45 min/sem.), **360 €** (1 h), **375 €** (1 h 15), "
+    "**390 €** (1 h 30). Frais d’inscription : 30 € (40 € en famille). Réductions pour plusieurs cours ou plusieurs membres d’une même famille."
+)
+JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"]
+def planning_du_jour(t: str) -> str | None:
+    """Planning scripté d'un jour (lu dans data/01_planning.md)."""
+    for j in JOURS:
+        if fuzzy_has(t, [j], threshold=0.5):
+            m = re.search(rf"## {j.capitalize()}\n(.*?)(?:\n## |\Z)", KNOWLEDGE, re.S)
+            if m:
+                lignes = m.group(1).strip().replace("- ", "• ")
+                return f"Le **{j}** :\n{lignes}\n\n[Voir tout le planning]({URLS['planning']})"
+    return None
+
 COURSE_FAST = [
     ("jazz", "Oui, nous proposons des cours de jazz : Soul Jazz, Jazz New School et Lyrical Jazz (enfants, ados, adultes)."),
     ("classique", "Oui, nous proposons la danse classique dès 6 ans (chignon, justaucorps, collants; demi-pointes, pointes selon le niveau)."),
@@ -220,9 +210,11 @@ COURSE_FAST = [
     ("adultes", "Oui, il existe des cours adultes (street, jazz, lyrical, …)."),
     ("débutant", "Oui, les **débutants** sont bienvenus : on vous oriente vers un cours adapté."),
     ("debutant", "Oui, les **débutants** sont bienvenus : on vous oriente vers un cours adapté."),
-    ("tarifs", "Voici les informations de tarifs."),
+    ("tarifs", TARIFS_REPLY),
+    ("prix", TARIFS_REPLY),
     ("planning", "Voici le planning des cours."),
     ("adresse", "Le studio est au **53 avenue Bollée, Le Mans**."),
+    ("studio", "Le studio est au **53 avenue Bollée, Le Mans**."),
     ("contact", "Contact : 06 63 11 15 75 • contactdelphineletort@gmail.com"),
     # “barre au sol” → on ne promet pas un cours non listé, on oriente poliment
     ("barre", "Je vérifie la disponibilité d’un cours de type **barre au sol** au planning."),
@@ -252,17 +244,73 @@ def quick_course_answer(user_text: str) -> str | None:
     # Mots très courts (synonymes, fautes)
     for kw, sentence in COURSE_FAST:
         if fuzzy_has(t, [kw], threshold=0.40):
-            if kw in ("tarifs",):
+            if kw in ("tarifs", "prix"):
                 return f"{sentence}\n\n[Consulter les tarifs]({URLS['tarifs']})"
-            if kw in ("planning", "adresse"):
-                key = "plan" if kw == "adresse" else "planning"
-                anchor = "Plan d’accès" if kw == "adresse" else "Voir le planning"
+            if kw in ("planning", "adresse", "studio"):
+                key = "planning" if kw == "planning" else "plan"
+                anchor = "Voir le planning" if kw == "planning" else "Plan d’accès"
                 return f"{sentence}\n\n[{anchor}]({URLS[key]})"
             if kw in ("contact",):
                 return f"{sentence}\n\n[Nous contacter]({URLS['contact']})"
             return f"{sentence}\n\n[Voir le planning]({URLS['planning']})"
 
     return None
+
+# =========================
+# Rappel par un humain (état renvoyé par le widget, pas de cookie)
+# =========================
+HUMAN_TERMS = ["humain", "vraie personne", "parler a quelqu", "parler avec quelqu", "conseiller", "conseillere", "rappel",
+               "rappeler", "parler a delphine", "parler avec delphine", "etre contacte", "appelez moi"]
+CONTACT_HUMAIN = ("Pour échanger avec une personne : **contactdelphineletort@gmail.com** ou **06 63 11 15 75**. "
+                  "Je peux aussi transmettre votre demande pour qu’on vous rappelle.")
+LEAD_QUESTIONS = ["Quel est votre **nom** ?", "Et votre **prénom** ?", "Votre **numéro de téléphone** (mobile de préférence) ?",
+                  "Enfin, votre **adresse email** ?"]
+LEAD_KEYS = ["nom", "prenom", "telephone", "email"]
+
+def wants_human(t: str) -> bool:
+    n = norm(t)
+    return any(norm(k) in n for k in HUMAN_TERMS) or fuzzy_has(n, ["humain", "rappeler", "rappel"], threshold=0.5)
+
+def send_lead(lead: dict) -> bool:
+    """Mailgun si configuré (MAILGUN_API_KEY, MAILGUN_DOMAIN, MAILGUN_FROM_EMAIL) ; sinon False."""
+    key, dom = os.getenv("MAILGUN_API_KEY", ""), os.getenv("MAILGUN_DOMAIN", "")
+    if not (key and dom):
+        print("LEAD (mail non configuré):", lead, flush=True)
+        return False
+    import urllib.request, urllib.parse, base64
+    body = (f"Demande de rappel via Betty\n\nNom : {lead['nom']}\nPrénom : {lead['prenom']}\n"
+            f"Téléphone : {lead['telephone']}\nEmail : {lead['email']}\n")
+    data = urllib.parse.urlencode({
+        "from": os.getenv("MAILGUN_FROM_EMAIL", f"Betty <betty@{dom}>"),
+        "to": os.getenv("LEAD_TO", "contactdelphineletort@gmail.com"),
+        "subject": "Demande de rappel — Betty",
+        "text": body,
+    }).encode()
+    req = urllib.request.Request(f"https://api.mailgun.net/v3/{dom}/messages", data=data)
+    req.add_header("Authorization", "Basic " + base64.b64encode(f"api:{key}".encode()).decode())
+    try:
+        urllib.request.urlopen(req, timeout=10)
+        return True
+    except Exception as e:
+        print("LEAD (envoi échoué):", e, lead, flush=True)
+        return False
+
+def lead_flow(user_text: str, lead: dict):
+    """Un tour du parcours nom → prénom → téléphone → email. Renvoie (réponse, nouvel état)."""
+    step = int(lead.get("step", 0))
+    val = user_text.strip()
+    if step > 0:  # on enregistre la réponse à la question précédente
+        if LEAD_KEYS[step - 1] == "telephone" and len(re.sub(r"\D", "", val)) < 8:
+            return "Ce numéro semble trop court, pouvez-vous le vérifier ?", lead
+        if LEAD_KEYS[step - 1] == "email" and not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$", val):
+            return "Cette adresse email semble incomplète, pouvez-vous la vérifier ?", lead
+        lead = {**lead, LEAD_KEYS[step - 1]: val}
+    if step < len(LEAD_KEYS):
+        return LEAD_QUESTIONS[step], {**lead, "step": step + 1}
+    if send_lead(lead):
+        return f"Merci {lead['prenom']} ! Votre demande est transmise, on vous rappelle très vite. 😊", None
+    return ("Je n’ai pas réussi à transmettre votre demande. Écrivez-nous à **contactdelphineletort@gmail.com** "
+            "ou appelez le **06 63 11 15 75**, merci !"), None
 
 # =========================
 # Helpers de sortie
@@ -325,7 +373,8 @@ def call_model(user_text: str) -> str:
     resp = openai.ChatCompletion.create(
         model=MODEL_ID,
         temperature=0.35,
-        max_tokens=600,
+        max_tokens=300,
+        request_timeout=15,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_text},
@@ -341,12 +390,21 @@ def chat():
         if not user_text:
             return jsonify({"error":"Message manquant"}), 400
 
+        # Parcours « rappel par un humain » en cours : on continue sans appeler le modèle
+        lead = data.get("lead")
+        if isinstance(lead, dict):
+            reply, lead = lead_flow(user_text, lead)
+            return jsonify({"reply": reply, "lead": lead})
+        if wants_human(user_text):
+            reply, lead = lead_flow("", {"step": 0})
+            return jsonify({"reply": f"{CONTACT_HUMAIN}\n\n{reply}", "lead": lead})
+
         # compteur questions → sert aux relances/nudges
         q = int(session.get("q_count", 0)) + 1
         session["q_count"] = q
 
         # 0) Réponses rapides (mots courts, typos, synonymes) — inclut K-Pop
-        reply = quick_course_answer(user_text)
+        reply = planning_du_jour(norm(user_text)) or quick_course_answer(user_text)
 
         # 0.b) Promo septembre — insertion proactive même si quick_course_answer a répondu
         if promo_septembre_active() and wants_offer(user_text):
@@ -359,6 +417,9 @@ def chat():
         if reply is None:
             # 1) Réponse modèle
             reply = call_model(user_text)
+            if "[[HUMAN]]" in reply:  # le script ne sait pas → un humain
+                r2, lead = lead_flow("", {"step": 0})
+                return jsonify({"reply": f"Je préfère vous laisser la bonne réponse : {CONTACT_HUMAIN}\n\n{r2}", "lead": lead})
             reply = remove_ai_meta(reply)
 
             # 1.b) Promo septembre — post-traitement si pas déjà présente
@@ -387,8 +448,9 @@ def chat():
             reply = bulle_cta(reply, user_text, force=True)
 
         return jsonify({"reply": reply})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception as e:  # ex. modèle trop lent : on renvoie vers un humain plutôt qu'une erreur
+        print("chat error:", e, flush=True)
+        return jsonify({"reply": f"Désolée, je n’arrive pas à répondre pour le moment. {CONTACT_HUMAIN}"})
 
 @app.route("/healthz")
 def healthz():
