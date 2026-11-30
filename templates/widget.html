@@ -146,6 +146,7 @@
       .avatar{ width:72px; }
       .chatbox{ max-height: 58vh; }
     }
+    .note{font-size:11px;color:#777;margin-top:6px;text-align:center}
   </style>
 </head>
 
@@ -170,6 +171,7 @@
       <input id="inp" class="input" type="text" placeholder="Écrivez votre message ici…" />
       <button class="btn" id="send">Envoyer</button>
     </div>
+    <div class="note">Cette conversation peut être transmise au centre pour améliorer le service.</div>
   </div>
 
   <script>
@@ -194,12 +196,32 @@
         (_m, text, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`);
     }
 
+    // Historique envoyé au serveur (/transcript) quand la conversation se termine
+    let history = [];
+    let idleTimer = null;
+    const IDLE_MS = 5 * 60 * 1000;
+    function flush(reason){
+      clearTimeout(idleTimer);
+      const hasUser = history.some(m => m.r === 'u'), hasBot = history.some(m => m.r === 'b');
+      if(!hasUser || !hasBot) return;
+      const payload = JSON.stringify({ messages: history, reason: reason });
+      history = [];  // une nouvelle conversation commence ensuite
+      try{
+        if(!(navigator.sendBeacon && navigator.sendBeacon('/transcript', new Blob([payload], {type:'application/json'}))))
+          fetch('/transcript', {method:'POST', headers:{'Content-Type':'application/json'}, body: payload, keepalive:true});
+      }catch(e){ /* l'envoi du résumé ne doit jamais gêner le visiteur */ }
+    }
+    function armIdle(){ clearTimeout(idleTimer); idleTimer = setTimeout(()=>flush('inactif'), IDLE_MS); }
+    document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState === 'hidden') flush('page'); });
+    window.addEventListener('pagehide', ()=>flush('page'));
+
     let lead = null;
     let contact = null;  // coordonnées déjà données : Betty ne les redemande pas
     async function send(){
       const text = inp.value.trim();
       if(!text) return;
       append('user', text);
+      history.push({r:'u', t:text});
       inp.value = '';
       thinking.classList.add('on');
 
@@ -216,6 +238,8 @@
         lead = data.lead || null;  // parcours « rappel » en cours (nom, prénom, tél, email)
         const reply = data.reply || data.response || data.message || 'Désolée, je n’ai pas compris.';
         append('bot', mdToHtml(reply));
+        history.push({r:'b', t:reply});
+        if(/Ravi d.avoir pu vous rendre service/.test(reply)) flush('fin'); else armIdle();
       }catch(e){
         thinking.classList.remove('on');
         append('bot', "Désolée, je ne peux pas répondre pour le moment 😔");
