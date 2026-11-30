@@ -234,8 +234,8 @@ COURSE_FAST = [
 ]
 CONTEMPORAIN_REPLY = ("Nous n’avons pas de danse contemporaine au planning, mais le Lyrical Jazz pourra peut-être vous convenir. "
                       "Souhaitez-vous un cours d’essai ?")
-CLASSIQUE_ADULTES_REPLY = ("Il n’y a pas de danse classique pour adultes au planning, mais d’autres cours adultes existent. "
-                           f"Delphine vous recontactera après votre pré-inscription.\n\n[Faire une pré-inscription]({URLS['inscription']})")
+CLASSIQUE_ADULTES_REPLY = ("Nous n’avons pas de cours de danse classique pour adultes pour le moment, mais c’est une bonne idée ! "
+                           "Souhaitez-vous que j’en parle au professeur de danse ?")
 def quick_course_answer(user_text: str) -> str | None:
     t = norm(user_text)
     if not t: return None
@@ -253,9 +253,7 @@ def quick_course_answer(user_text: str) -> str | None:
         if deja:  # lu dans le planning : un cours existe -> on le donne, la pré-inscription confirme les places
             return ("Au planning :\n" + "\n".join(deja) +
                     f"\n\nPour savoir s’il reste de la place : [Faire une pré-inscription]({URLS['inscription']})")
-        adultes = cours_au_planning("adulte")  # lus dans le planning
-        liste = ("\n\nCours adultes au planning :\n" + "\n".join(adultes)) if adultes else ""
-        return CLASSIQUE_ADULTES_REPLY.replace("\n\n[", liste + "\n\nPour voir s’il reste de la place : [", 1)
+        return CLASSIQUE_ADULTES_REPLY
 
     # K-Pop
     if fuzzy_has(t, KPOP_TERMS, threshold=0.40):
@@ -353,7 +351,7 @@ def lead_flow(user_text: str, lead: dict):
     if step < len(LEAD_KEYS):
         return LEAD_QUESTIONS[step], {**lead, "step": step + 1}
     if send_lead(lead):
-        quoi = "demande de cours d’essai" if lead.get("objet") else "demande"
+        quoi = lead.get("quoi", "demande")
         return (f"Merci {lead['prenom']} ! Votre {quoi} est bien transmise à la bonne personne, qui vous recontactera très vite. "
                 "Puis-je faire autre chose pour vous ?"), {"ask": "fin", "prenom": lead["prenom"]}
     return ("Je n’ai pas réussi à transmettre votre demande. Écrivez-nous à contactdelphineletort@gmail.com "
@@ -441,11 +439,20 @@ def chat():
         lead = data.get("lead")
         if isinstance(lead, dict) and lead.get("ask") == "essai":
             if is_oui(user_text):  # oui au cours d'essai -> on prend les coordonnées
-                reply, lead = lead_flow("", {"step": 0, "objet": "Demande de cours d’essai"})
+                reply, lead = lead_flow("", {"step": 0, "objet": "Demande de cours d’essai", "quoi": "demande de cours d’essai"})
                 return jsonify({"reply": reply, "lead": lead})
             if is_non(user_text):
                 return jsonify({"reply": "D’accord ! Puis-je faire autre chose pour vous ?", "lead": {"ask": "fin", "prenom": ""}})
             lead = None  # autre question : on la traite normalement
+        elif isinstance(lead, dict) and lead.get("ask") == "idee":
+            if is_oui(user_text):
+                reply, lead = lead_flow("", {"step": 0, "objet": "Suggestion : cours de classique pour adultes", "quoi": "suggestion"})
+                return jsonify({"reply": reply, "lead": lead})
+            if is_non(user_text):
+                adultes = cours_au_planning("adulte")
+                liste = ("Voici les cours adultes au planning :\n" + "\n".join(adultes) + "\n\n") if adultes else ""
+                return jsonify({"reply": f"{liste}Pour voir s’il reste de la place : [Faire une pré-inscription]({URLS['inscription']})", "lead": None})
+            lead = None
         elif isinstance(lead, dict) and lead.get("ask") == "fin":
             if is_non(user_text):
                 p = lead.get("prenom", "")
@@ -466,6 +473,8 @@ def chat():
         reply = planning_du_jour(norm(user_text)) or quick_course_answer(user_text)
         if reply == CONTEMPORAIN_REPLY:
             return jsonify({"reply": reply, "lead": {"ask": "essai"}})
+        if reply == CLASSIQUE_ADULTES_REPLY:
+            return jsonify({"reply": reply, "lead": {"ask": "idee"}})
 
         # 0.b) Promo septembre — insertion proactive même si quick_course_answer a répondu
         if promo_septembre_active() and wants_offer(user_text):
