@@ -505,6 +505,8 @@ HORS_SUJET_REPLY = ("Je suis l’assistante du centre de danse Delphine Letort :
 
 def sans_fausse_promesse(reply: str) -> str:
     """Le modèle ne transmet rien : on retire toute phrase qui promet un envoi (seule la fiche, avec ses 4 réponses, déclenche le mail)."""
+    if "?" in reply:  # une proposition (« Souhaitez-vous que je transmette votre demande ? ») : on n'y touche pas, on couperait le sens
+        return reply
     phrases = re.split(r"(?<=[.!])\s+", reply)
     gardees = [p for p in phrases if not re.search(r"transmett|transmis|je note votre|je vais informer|je préviens", norm(p) and p.lower()) or "?" in p]
     return " ".join(gardees).strip() or reply
