@@ -196,6 +196,18 @@ def planning_du_jour(t: str) -> str | None:
                 return f"Le **{j}** :\n{lignes}\n\n[Voir tout le planning]({URLS['planning']})"
     return None
 
+def cours_au_planning(*mots: str) -> list[str]:
+    """Cours du planning (data/01_planning.md) dont l'intitulé contient tous les mots donnés, ex. ('classique', 'adulte')."""
+    trouves, jour = [], None
+    for ligne in KNOWLEDGE.splitlines():
+        if ligne.startswith("## "):
+            jour = ligne[3:].strip()
+        elif ligne.startswith("- ") and jour and " : " in ligne:
+            heure, nom = ligne[2:].split(" : ", 1)
+            if all(norm(m) in norm(nom) for m in mots):
+                trouves.append(f"• {jour} {heure.split(' (')[0]} : {nom.strip()}")
+    return trouves
+
 COURSE_FAST = [
     ("jazz", "Oui, nous proposons des cours de jazz : Soul Jazz, Jazz New School et Lyrical Jazz (enfants, ados, adultes)."),
     ("classique", "Oui, nous proposons la danse classique dès 6 ans (chignon, justaucorps, collants; demi-pointes, pointes selon le niveau)."),
@@ -221,13 +233,27 @@ COURSE_FAST = [
 ]
 CONTEMPORAIN_REPLY = ("Nous n’avons pas de danse contemporaine au planning, mais le Lyrical Jazz pourra peut-être vous convenir. "
                       "Souhaitez-vous un cours d’essai ?")
+CLASSIQUE_ADULTES_REPLY = ("Nous n’avons pas de cours de danse classique pour adultes pour le moment. "
+                           "Faites une pré-inscription : vous verrez les cours adultes et s’il reste de la place, "
+                           f"et Delphine vous recontactera.\n\n[Faire une pré-inscription]({URLS['inscription']})")
 def quick_course_answer(user_text: str) -> str | None:
     t = norm(user_text)
     if not t: return None
 
     # Contemporain : pas au planning -> on propose le Lyrical Jazz puis un cours d'essai
     if fuzzy_has(t, ["contemporain", "contemporaine"], threshold=0.6):
+        deja = cours_au_planning("contemporain")
+        if deja:  # lu dans le planning : si un cours existe un jour, on le donne
+            return "Au planning :\n" + "\n".join(deja) + f"\n\n[Voir le planning]({URLS['planning']})"
         return CONTEMPORAIN_REPLY
+
+    # Classique adultes : pas au planning -> pré-inscription (elle montre les cours adultes et les places restantes)
+    if fuzzy_has(t, ["classique"], threshold=0.4) and fuzzy_has(t, ["adulte", "adultes"], threshold=0.5):
+        deja = cours_au_planning("classique", "adulte")
+        if deja:  # lu dans le planning : un cours existe -> on le donne, la pré-inscription confirme les places
+            return ("Au planning :\n" + "\n".join(deja) +
+                    f"\n\nPour savoir s’il reste de la place : [Faire une pré-inscription]({URLS['inscription']})")
+        return CLASSIQUE_ADULTES_REPLY
 
     # K-Pop
     if fuzzy_has(t, KPOP_TERMS, threshold=0.40):
