@@ -78,6 +78,13 @@ def trigrams(s: str) -> set:
     s = f"  {s}  "
     return {s[i:i+3] for i in range(len(s)-2)}
 
+def parle_tenue(text: str, threshold: float = 0.45) -> bool:
+    """Question sur la tenue / la boutique. « elle veut faire des pointes » parle d'un cours, pas d'une tenue."""
+    n = norm(text)
+    if re.search(r"\bpointes?\b", n) and re.search(r"\b(faire|cours|niveau|ans|apprendre|commencer|debuter|danse|classique)\b", n):
+        return False
+    return fuzzy_has(text, CLOTHES_TERMS, threshold=threshold)
+
 def similar(a: str, b: str) -> float:
     A, B = trigrams(a), trigrams(b)
     if not A or not B: return 0.0
@@ -100,7 +107,7 @@ def fuzzy_has(text: str, keywords: list[str], threshold: float = 0.45) -> bool:
 # Triggers
 CLOTHES_TERMS = [
     "tenue", "tenues", "vetement", "vêtement", "vêtements", "habit", "habits", "habiys", "veteman",
-    "chaussure", "chaussures", "pointes", "demi pointes", "demi-pointes", "demipointes",
+    "chaussure", "chaussures", "demi pointes", "demi-pointes", "demipointes",
     "justaucorps", "collants", "cache coeur", "cache-cœur", "boutique", "magasin",
     "petit rat", "p tit rat", "ptit rat", "p'tit rat"
 ]
@@ -113,23 +120,34 @@ INSCRIPTION_TERMS = [
 # Persona (système)
 # =========================
 SYSTEM_PROMPT = (
-    "Tu es Betty, l'assistante du Centre de Danse Delphine Letort (Le Mans). Style : chaleureuse, claire, courte (3 phrases max). Vouvoie toujours le visiteur, jamais de « tu ». "
-    "Ne parle jamais d'IA. Le visiteur peut faire des fautes d'orthographe : comprends l'intention. "
+    "Tu es Betty, l'assistante du Centre de Danse Delphine Letort (Le Mans). Style : chaleureuse, bienveillante, naturelle, précise ; "
+    "des réponses courtes (2 à 4 phrases). Vouvoie toujours le visiteur, jamais de « tu ». Le visiteur peut faire des fautes d'orthographe : "
+    "comprends l'intention. Si on te demande si tu es un robot : réponds simplement que tu es Betty, l'assistante virtuelle du centre. "
+    "Ne parle jamais de modèle, d'OpenAI ni de technique.\n"
     "Suis le fil de la conversation : l'historique des messages précédents t'est fourni, tiens-en compte au lieu de repartir de zéro.\n"
-    "Ton objectif : transformer le visiteur en élève. Écoute ce qu'il dit (qui veut danser : lui ou un enfant ? quel âge ? quel niveau ? "
-    "quel style ?), retiens-le et ne repose jamais une question dont il a déjà donné la réponse. "
-    "Après ta réponse, fais avancer la conversation : pose UNE seule question (âge, niveau, style) si tu ne le sais pas encore, "
-    "sinon propose un cours d'essai ou la pré-inscription. Jamais deux questions à la fois.\n"
-    "Réponds avec les informations ci-dessous. N'invente rien (ni prix, ni horaire, ni règle).\n"
+    "Ton objectif, discret et doux, sans jamais forcer : aider le visiteur à se projeter et à s'inscrire. Écoute ce qu'il dit (qui veut danser : "
+    "lui ou un enfant ? quel âge ? quel niveau ? quel style ?), retiens-le et ne repose jamais une question dont il a déjà donné la réponse. "
+    "Si la demande est floue, pose UNE courte question. Quand tu as répondu, tu peux proposer un cours d'essai ou la pré-inscription. Jamais deux questions à la fois.\n"
+    "Réponds UNIQUEMENT avec les informations ci-dessous. N'invente rien : ni prix, ni horaire, ni règle, ni âge de cours, ni obligation "
+    "(par exemple, ne dis jamais « aucun certificat médical n'est requis » si ce n'est pas écrit). Si une information précise n'est pas dans la base, "
+    "ne la déduis pas.\n"
     "- Si le visiteur demande une activité que le centre ne propose pas (patinage, natation…), dis-le simplement "
     "(« Nous ne proposons pas de … ») puis cite en une phrase ce que le centre propose.\n"
     "- Oriente les enfants selon leur âge, d'après le planning : éveil à la danse = petite à grande section (3 à 5 ans) ; "
     "classique : CP dès 6 ans, CE1/CE2 7-8 ans, niveau 3 : 9-11 ans, niveau 4 : 11-13 ans, niveau 5 : 13-18 ans. "
-    "Ne propose jamais l'éveil à un enfant de 6 ans ou plus.\n"
+    "Ne propose jamais l'éveil à un enfant de 6 ans ou plus. Si l'âge d'un cours n'est pas indiqué dans la base, ne l'invente pas.\n"
+    "- Street / hip-hop : le centre propose du street jazz. Les cours « débutant » sont pour les adultes (mercredi) et les ados de 13 à 18 ans (samedi). "
+    "L'âge des cours Street 1 à 4 du lundi n'est pas indiqué. Aucun cours de hip-hop ni de breakdance n'est indiqué. Pour un enfant de moins de 13 ans qui "
+    "veut du street ou du hip-hop : n'invente aucun cours ; propose le soul jazz enfants (jeudi) et dis que tu peux transmettre sa demande à Delphine. "
+    "Si deux informations se contredisent, le planning fait foi.\n"
+    "- Cours d'essai : la base ne dit pas combien il y en a ni s'ils sont gratuits. Ne l'affirme pas : propose la pré-inscription ou propose de transmettre la demande à Delphine.\n"
+    "- Ne dis JAMAIS que tu transmets, as transmis ou vas transmettre une demande à Delphine : c'est le système qui le fait, après avoir pris les coordonnées. "
+    "Si le visiteur veut un essai, un rappel ou parler à quelqu'un, réponds exactement [[HUMAN]].\n"
+    "- Si le visiteur donne spontanément son prénom, son téléphone ou son email, ne le refuse jamais : réponds [[HUMAN]].\n"
     "- Culture de la danse (ballets, danseurs…) : tu peux répondre brièvement avec la section « CULTURE DE LA DANSE » ci-dessous.\n"
     "- Si la question concerne le centre mais que l'information n'y est pas, ou si le visiteur veut parler à une personne : "
     "réponds exactement [[HUMAN]]\n"
-    "- Si la question n'a aucun rapport avec la danse ni avec le centre (géographie, actualité, vie privée…) : réponds exactement [[HORS_SUJET]]\n"
+    "- Si la question n'a aucun rapport avec la danse ni avec le centre (géographie, actualité, restaurants, vie privée…) : réponds exactement [[HORS_SUJET]]\n"
     "Un seul lien maximum, au format [texte](url). Pour la boutique de tenues : Petit Rat (53 avenue Bollée), sans donner de prix.\n\n"
     "=== INFORMATIONS DU SITE ===\n" + KNOWLEDGE
 )
@@ -223,29 +241,14 @@ def cours_au_planning(*mots: str) -> list[str]:
     return trouves
 
 COURSE_FAST = [
-    ("jazz", "Oui, nous proposons des cours de jazz : Soul Jazz, Jazz New School et Lyrical Jazz (enfants, ados, adultes)."),
-    ("classique", "Oui, nous proposons la danse classique dès 6 ans (chignon, justaucorps, collants; demi-pointes, pointes selon le niveau)."),
-    ("éveil", "Oui, le cours d’éveil à la danse (dès 3 ans) est animé par Marie le samedi matin."),
-    ("eveil", "Oui, le cours d’éveil à la danse (dès 3 ans) est animé par Marie le samedi matin."),
-    ("lyrical", "Oui, nous proposons du lyrical jazz (ados/adultes)."),
-    ("street", "Oui, nous proposons du street (ados/adultes)."),
-    ("hip hop", "Nous proposons du **street** (proche du hip-hop) pour ados/adultes."),
-    ("hiphop", "Nous proposons du **street** (proche du hip-hop) pour ados/adultes."),
-    ("break", "Oui, nous proposons du breakdance dès 8 ans."),
-    ("ados", "Oui, il existe des cours pour ados (street, jazz new school, lyrical, etc.)."),
-    ("adultes", "Oui, il existe des cours adultes (street, jazz, lyrical, …)."),
-    ("débutant", "Oui, les **débutants** sont bienvenus : on vous oriente vers un cours adapté."),
-    ("debutant", "Oui, les **débutants** sont bienvenus : on vous oriente vers un cours adapté."),
     ("tarifs", TARIFS_REPLY),
     ("prix", TARIFS_REPLY),
     ("coute", TARIFS_REPLY),
-    ("combien", TARIFS_REPLY),
     ("planning", "Voici le planning des cours."),
     ("adresse", "Le studio est au **53 avenue Bollée, Le Mans**."),
     ("studio", "Le studio est au **53 avenue Bollée, Le Mans**."),
     ("contact", "Contact : 06 63 11 15 75 • contactdelphineletort@gmail.com"),
     # “barre au sol” → on ne promet pas un cours non listé, on oriente poliment
-    ("barre", "Je vérifie la disponibilité d’un cours de type **barre au sol** au planning."),
 ]
 CONTEMPORAIN_REPLY = ("Nous n’avons pas de danse contemporaine au planning, mais le Lyrical Jazz pourra peut-être vous convenir. "
                       "Souhaitez-vous un cours d’essai ?")
@@ -280,25 +283,19 @@ def quick_course_answer(user_text: str, en_reponse: bool = False) -> str | None:
         return KPOP_REPLY
 
     # Inscription → page d'inscription du site
-    if fuzzy_has(t, INSCRIPTION_TERMS, threshold=0.40):
+    if fuzzy_has(t, INSCRIPTION_TERMS, threshold=0.40) and not dit_essai(t):  # « essayer avant de m'inscrire » : une question sur l'essai
         return f"💡 Pour vous inscrire, tout se passe sur la page d'inscription du site :\n\n[S'inscrire en ligne]({URLS['inscription']})"
 
     # Tenues → Petit Rat
-    if fuzzy_has(t, CLOTHES_TERMS, threshold=0.40):
+    if parle_tenue(t, threshold=0.40):
         return f"{PETIT_RAT_BLURB}\n\n[Découvrir les cours]({URLS['cours']})"
-
-    # Âges clés
-    if re.search(r"\b3\s*ans\b", t):
-        return "Dès **3 ans**, l’**éveil** à la danse est animé par Marie le samedi matin.\n\n[Voir le planning]({})".format(URLS["planning"])
-    if re.search(r"\b6\s*ans\b", t):
-        return "Dès **6 ans**, on peut commencer la **danse classique** avec Delphine.\n\n[Voir le planning]({})".format(URLS["planning"])
 
     # Mots très courts (synonymes, fautes)
     for kw, sentence in COURSE_FAST:
         if en_reponse and kw in STYLES_COURTS:  # « street » répondant à « quel style ? » : le modèle poursuit la conversation
             continue
         if fuzzy_has(t, [kw], threshold=0.40):
-            if kw in ("tarifs", "prix", "coute", "combien"):
+            if kw in ("tarifs", "prix", "coute"):
                 return f"{sentence}\n\n[Consulter les tarifs]({URLS['tarifs']})"
             if kw in ("planning", "adresse", "studio"):
                 key = "planning" if kw == "planning" else "plan"
@@ -313,7 +310,7 @@ def quick_course_answer(user_text: str, en_reponse: bool = False) -> str | None:
 # =========================
 # Rappel par un humain (état renvoyé par le widget, pas de cookie)
 # =========================
-HUMAN_TERMS = ["humain", "vraie personne", "parler a quelqu", "parler avec quelqu", "conseiller", "conseillere", "rappel",
+HUMAN_TERMS = ["humain", "vraie personne", "parler a quelqu", "parler avec quelqu", "un conseiller", "une conseillere", "rappel",
                "rappeler", "parler a delphine", "parler avec delphine", "etre contacte", "appelez moi",
                # demandes qui concernent un dossier existant : seule une personne peut y répondre
                "annul", "desinscri", "rembours", "resili", "arreter les cours", "quitter les cours"]
@@ -330,7 +327,7 @@ def proche(texte: str, mots: list[str], cutoff: float = 0.8) -> bool:
     """Un mot du texte ressemble à l'un de `mots` (fautes de frappe : « tarfi » ~ « tarif »)."""
     return any(difflib.get_close_matches(w, mots, n=1, cutoff=cutoff) for w in norm(texte).split())
 
-ACCORD_DEBUT = ("oui", "ouais", "ok", "okay", "yes", "volontiers", "carrement", "evidemment", "absolument", "exactement", "yep")
+ACCORD_DEBUT = ("oui", "ouii", "ouais", "ouaip", "ok", "okay", "yes", "volontiers", "carrement", "evidemment", "absolument", "exactement", "yep")
 ACCORD_PHRASES = ("d accord", "bien sur", "avec plaisir", "pourquoi pas", "je veux bien", "je veu bien", "je veux un", "je voudrais",
                   "ca m interesse", "ca me va", "partant", "j aimerais", "avec joie", "je suis pour")
 def is_non(t: str) -> bool:
@@ -343,7 +340,7 @@ def is_oui(t: str) -> bool:
     if not mots or is_non(t) or any(m in refus for m in mots):
         return False
     return (n in OUI or mots[0] in ACCORD_DEBUT or any(p in n for p in ACCORD_PHRASES)
-            or proche(n, ["oui", "ouais", "volontiers"], 0.8) or fuzzy_has(n, ["je veux bien", "d accord"], threshold=0.6))
+            or fuzzy_has(n, ["je veux bien", "d accord"], threshold=0.7))
 def dit_essai(t: str) -> bool:
     """Le visiteur reprend « essai » à son compte (« un cours d essaye »), sans refus."""
     mots = norm(t).split()
@@ -446,7 +443,7 @@ def add_more_prompt(text: str, q_count: int) -> str:
     return text
 
 def add_petit_rat_if_relevant(text: str, user_text: str) -> str:
-    if fuzzy_has(user_text, CLOTHES_TERMS) and "Petit Rat" not in text:
+    if parle_tenue(user_text) and "Petit Rat" not in text:
         text = f"{text}\n\n{PETIT_RAT_BLURB}"
     return text
 
@@ -486,7 +483,7 @@ def call_model(user_text: str, history: list | None = None) -> str:
     resp = openai.ChatCompletion.create(
         model=MODEL_ID,
         temperature=0.35,
-        max_tokens=300,
+        max_tokens=500,
         request_timeout=15,
         messages=[{"role": "system", "content": SYSTEM_PROMPT}, *passe, {"role": "user", "content": user_text}],
     )
@@ -495,8 +492,9 @@ def call_model(user_text: str, history: list | None = None) -> str:
 def interrompt_fiche(t: str) -> bool:
     """Le visiteur pose une question au lieu de répondre à la fiche (nom, prénom…) : on l'écoute au lieu de la ranger comme un nom."""
     n = norm(t)
-    return "?" in t or len(n.split()) > 6 or n.startswith(
-        ("avez vous", "avec vous", "est ce", "quel", "quand", "comment", "combien", "peut on", "y a t il", "vous avez", "je veux", "je voudrais"))
+    return "?" in t or len(n.split()) > 4 or n.startswith(
+        ("avez vous", "avec vous", "est ce", "quel", "quand", "comment", "combien", "peut on", "y a t il", "vous avez", "je veux", "je voudrais",
+         "parle", "dis moi", "donne moi", "explique", "ou ", "pourquoi"))
 
 QUESTION_SANS_REPONSE = ("Je vais me renseigner. Voulez-vous laisser un message pour qu’on vous rappelle ? "
                          "Vous pouvez aussi écrire à contactdelphineletort@gmail.com ou appeler le 06 63 11 15 75.")
@@ -517,8 +515,16 @@ def contexte_visiteur(history) -> str:
 
 def dernier_bot_propose_essai(history) -> bool:
     """Betty vient de proposer un cours d'essai (question) : un « oui » doit lancer la fiche, pas renvoyer à la page d'inscription."""
-    bots = [t for r, t in clean_messages(history) if r == "b"]
-    return bool(bots) and "?" in bots[-1] and "essai" in norm(bots[-1])
+    bots = [t for r, t in clean_messages(history) if r == "b"][-2:]
+    return any("?" in t and "essai" in norm(t) for t in bots)
+
+def question_sur_essai(t: str) -> bool:
+    """« combien de cours d'essai ? », « c'est gratuit l'essai ? » : une question, pas une demande."""
+    return "?" in t or bool(re.search(r"\b(gratuit\w*|combien|tarif\w*|prix|cout\w*|quand|comment|pourquoi)\b", norm(t)))
+
+def demande_essai(t: str) -> bool:
+    """« je voudrais un cours d'essai », « je veu bien un cours d essaye » : demande directe, même sans proposition préalable."""
+    return dit_essai(t) and not question_sur_essai(t) and bool(re.search(r"\b(ve\w*|voudr\w*|souhait\w*|aimer\w*|reserv\w*|prendre|essay\w*|inscri\w*)\b", norm(t)))
 
 def lead_json(reply: str, lead):
     """Réponse JSON d'un tour de fiche ; renvoie aussi les coordonnées au widget pour qu'il les garde."""
@@ -568,7 +574,7 @@ def chat():
                 return jsonify({"reply": "Ravi d’avoir pu vous rendre service, à bientôt" + (f" {p}" if p else "") + " !", "lead": None})
             lead = None
         reprise = None
-        if not isinstance(lead, dict) and (is_oui(user_text) or dit_essai(user_text)) and dernier_bot_propose_essai(data.get("history")):
+        if not isinstance(lead, dict) and ((is_oui(user_text) or (dit_essai(user_text) and not question_sur_essai(user_text))) and dernier_bot_propose_essai(data.get("history")) or demande_essai(user_text)):
             reply, lead = lead_flow("", {"step": 0, "objet": "Demande de cours d’essai", "quoi": "demande de cours d’essai",
                                          "contexte": contexte_visiteur(data.get("history"))}, contact)
             return lead_json(reply, lead)
@@ -634,7 +640,7 @@ def chat():
 
         # 6) Bulle Wix (immédiate si inscription; rappel toutes les 2 questions)
         reply = bulle_cta(reply, user_text, force=fuzzy_has(user_text, INSCRIPTION_TERMS))
-        if q % 2 == 0:
+        if q % 2 == 0 and "?" not in reply:  # pas de bandeau en plus quand Betty pose déjà une question
             reply = bulle_cta(reply, user_text, force=True)
 
         return avec_reprise(reply, reprise)
