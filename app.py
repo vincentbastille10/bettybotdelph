@@ -136,14 +136,11 @@ SYSTEM_PROMPT = (
     "- Oriente les enfants selon leur âge, d'après le planning : éveil à la danse = petite à grande section (3 à 5 ans) ; "
     "classique : CP dès 6 ans, CE1/CE2 7-8 ans, niveau 3 : 9-11 ans, niveau 4 : 11-13 ans, niveau 5 : 13-18 ans. "
     "Ne propose jamais l'éveil à un enfant de 6 ans ou plus. Si l'âge d'un cours n'est pas indiqué dans la base, ne l'invente pas.\n"
-    "- Street / hip-hop : le centre propose du street jazz. Les cours « débutant » sont pour les adultes (mercredi) et les ados de 13 à 18 ans (samedi). "
-    "L'âge des cours Street 1 à 4 du lundi n'est pas indiqué. Aucun cours de hip-hop ni de breakdance n'est indiqué. Pour un enfant de moins de 13 ans qui "
-    "veut du street ou du hip-hop : n'invente aucun cours ; propose le soul jazz enfants (jeudi) et dis que tu peux transmettre sa demande à Delphine. "
+    "- Street / hip-hop : le centre PROPOSE du street, proche du hip-hop (ne dis jamais « nous ne proposons pas de hip-hop »). "
+    "Cours Street 1 à 4 le lundi (17h15 à 21h15), street jazz adultes le vendredi, street débutant adultes le mercredi et ados 13-18 ans le samedi. "
+    "L'âge des cours Street 1 à 4 n'est pas indiqué : pour un enfant de moins de 13 ans, ne choisis pas un niveau à sa place et ne donne aucun âge ; "
+    "dis que le centre propose du street et que Delphine confirmera le niveau adapté, et propose de transmettre sa demande. "
     "Si deux informations se contredisent, le planning fait foi.\n"
-    "- Cours d'essai : la base ne dit pas combien il y en a ni s'ils sont gratuits. Ne l'affirme pas : propose la pré-inscription ou propose de transmettre la demande à Delphine.\n"
-    "- Ne dis JAMAIS que tu transmets, as transmis ou vas transmettre une demande à Delphine : c'est le système qui le fait, après avoir pris les coordonnées. "
-    "Si le visiteur veut un essai, un rappel ou parler à quelqu'un, réponds exactement [[HUMAN]].\n"
-    "- Si le visiteur donne spontanément son prénom, son téléphone ou son email, ne le refuse jamais : réponds [[HUMAN]].\n"
     "- Culture de la danse (ballets, danseurs…) : tu peux répondre brièvement avec la section « CULTURE DE LA DANSE » ci-dessous.\n"
     "- Si la question concerne le centre mais que l'information n'y est pas, ou si le visiteur veut parler à une personne : "
     "réponds exactement [[HUMAN]]\n"
@@ -522,6 +519,11 @@ def question_sur_essai(t: str) -> bool:
     """« combien de cours d'essai ? », « c'est gratuit l'essai ? » : une question, pas une demande."""
     return "?" in t or bool(re.search(r"\b(gratuit\w*|combien|tarif\w*|prix|cout\w*|quand|comment|pourquoi)\b", norm(t)))
 
+def dernier_bot_propose_transmettre(history) -> bool:
+    """Betty vient de demander « Souhaitez-vous que je transmette votre demande / que Delphine vous rappelle ? » : un « oui » lance la fiche."""
+    bots = [t for r, t in clean_messages(history) if r == "b"][-1:]
+    return any("?" in t and re.search(r"transmett|rappel", norm(t)) for t in bots)
+
 def demande_essai(t: str) -> bool:
     """« je voudrais un cours d'essai », « je veu bien un cours d essaye » : demande directe, même sans proposition préalable."""
     return dit_essai(t) and not question_sur_essai(t) and bool(re.search(r"\b(ve\w*|voudr\w*|souhait\w*|aimer\w*|reserv\w*|prendre|essay\w*|inscri\w*)\b", norm(t)))
@@ -576,6 +578,10 @@ def chat():
         reprise = None
         if not isinstance(lead, dict) and ((is_oui(user_text) or (dit_essai(user_text) and not question_sur_essai(user_text))) and dernier_bot_propose_essai(data.get("history")) or demande_essai(user_text)):
             reply, lead = lead_flow("", {"step": 0, "objet": "Demande de cours d’essai", "quoi": "demande de cours d’essai",
+                                         "contexte": contexte_visiteur(data.get("history"))}, contact)
+            return lead_json(reply, lead)
+        if not isinstance(lead, dict) and is_oui(user_text) and dernier_bot_propose_transmettre(data.get("history")):
+            reply, lead = lead_flow("", {"step": 0, "objet": "Demande de rappel", "quoi": "demande de rappel",
                                          "contexte": contexte_visiteur(data.get("history"))}, contact)
             return lead_json(reply, lead)
         if isinstance(lead, dict) and lead.get("step") and interrompt_fiche(user_text):
