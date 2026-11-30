@@ -113,7 +113,7 @@ INSCRIPTION_TERMS = [
 # Persona (système)
 # =========================
 SYSTEM_PROMPT = (
-    "Tu es Betty, l'assistante du Centre de Danse Delphine Letort (Le Mans). Style : chaleureuse, claire, courte (3 phrases max). "
+    "Tu es Betty, l'assistante du Centre de Danse Delphine Letort (Le Mans). Style : chaleureuse, claire, courte (3 phrases max). Vouvoie toujours le visiteur, jamais de « tu ». "
     "Ne parle jamais d'IA. Le visiteur peut faire des fautes d'orthographe : comprends l'intention. "
     "Suis le fil de la conversation : l'historique des messages précédents t'est fourni, tiens-en compte au lieu de repartir de zéro.\n"
     "Ton objectif : transformer le visiteur en élève. Écoute ce qu'il dit (qui veut danser : lui ou un enfant ? quel âge ? quel niveau ? "
@@ -251,7 +251,8 @@ CONTEMPORAIN_REPLY = ("Nous n’avons pas de danse contemporaine au planning, ma
                       "Souhaitez-vous un cours d’essai ?")
 CLASSIQUE_ADULTES_REPLY = ("Nous n’avons pas de cours de danse classique pour adultes pour le moment, mais c’est une bonne idée ! "
                            "Souhaitez-vous que j’en parle au professeur de danse ?")
-def quick_course_answer(user_text: str) -> str | None:
+STYLES_COURTS = {"jazz", "classique", "éveil", "eveil", "lyrical", "street", "hip hop", "hiphop", "break", "ados", "adultes", "débutant", "debutant"}
+def quick_course_answer(user_text: str, en_reponse: bool = False) -> str | None:
     t = norm(user_text)
     if not t: return None
 
@@ -294,6 +295,8 @@ def quick_course_answer(user_text: str) -> str | None:
 
     # Mots très courts (synonymes, fautes)
     for kw, sentence in COURSE_FAST:
+        if en_reponse and kw in STYLES_COURTS:  # « street » répondant à « quel style ? » : le modèle poursuit la conversation
+            continue
         if fuzzy_has(t, [kw], threshold=0.40):
             if kw in ("tarifs", "prix", "coute", "combien"):
                 return f"{sentence}\n\n[Consulter les tarifs]({URLS['tarifs']})"
@@ -584,7 +587,9 @@ def chat():
 
         # 0) Réponses rapides (mots courts, typos, synonymes) — inclut K-Pop
         demande_prix = any(w in norm(user_text) for w in ("tarif", "prix", "cout")) or proche(user_text, ["tarif", "tarifs", "prix", "cout", "coute"], 0.8)  # « prix … le lundi » : on donne les tarifs
-        reply = (None if demande_prix else planning_du_jour(norm(user_text))) or quick_course_answer(user_text)
+        derniers_bot = [t for r, t in clean_messages(data.get("history")) if r == "b"]
+        en_reponse = bool(derniers_bot) and "?" in derniers_bot[-1] and len(user_text.split()) <= 3
+        reply = (None if demande_prix else planning_du_jour(norm(user_text))) or quick_course_answer(user_text, en_reponse)
         if reply == CONTEMPORAIN_REPLY:
             return jsonify({"reply": reply, "lead": {"ask": "essai"}})
         if reply == CLASSIQUE_ADULTES_REPLY:
