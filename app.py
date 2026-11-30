@@ -338,11 +338,24 @@ def send_lead(lead: dict) -> bool:
         print("LEAD (envoi échoué):", e, lead, flush=True)
         return False
 
-def lead_flow(user_text: str, lead: dict):
-    """Un tour du parcours nom → prénom → téléphone → email. Renvoie (réponse, nouvel état)."""
+def valid_contact(c) -> dict | None:
+    """Coordonnées déjà données plus tôt (renvoyées par le widget) : on les revalide côté serveur (le widget n'est pas une source sûre)."""
+    if not isinstance(c, dict) or not all(isinstance(c.get(k), str) for k in LEAD_KEYS):
+        return None
+    c = {k: c[k].strip()[:120] for k in LEAD_KEYS}
+    if not all(c.values()) or len(re.sub(r"\D", "", c["telephone"])) < 8:
+        return None
+    return c if re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$", c["email"]) else None
+
+def lead_flow(user_text: str, lead: dict, contact: dict | None = None):
+    """Un tour du parcours nom → prénom → téléphone → email. Renvoie (réponse, nouvel état).
+    Si `contact` est connu (déjà donné dans cette conversation), on ne le redemande pas."""
     step = int(lead.get("step", 0))
     val = user_text.strip()
-    if step > 0:  # on enregistre la réponse à la question précédente
+    deja = bool(contact) and step == 0
+    if deja:
+        lead, step = {**lead, **contact}, len(LEAD_KEYS)
+    elif step > 0:  # on enregistre la réponse à la question précédente
         if LEAD_KEYS[step - 1] == "telephone" and len(re.sub(r"\D", "", val)) < 8:
             return "Ce numéro semble trop court, pouvez-vous le vérifier ?", lead
         if LEAD_KEYS[step - 1] == "email" and not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$", val):
@@ -352,8 +365,10 @@ def lead_flow(user_text: str, lead: dict):
         return LEAD_QUESTIONS[step], {**lead, "step": step + 1}
     if send_lead(lead):
         quoi = lead.get("quoi", "demande")
-        return (f"Merci {lead['prenom']} ! Votre {quoi} est bien transmise à la bonne personne, qui vous recontactera très vite. "
-                "Puis-je faire autre chose pour vous ?"), {"ask": "fin", "prenom": lead["prenom"]}
+        gardees = " Je n’ai pas redemandé vos coordonnées : je réutilise celles de tout à l’heure." if deja else ""
+        return (f"Merci {lead['prenom']} ! Votre {quoi} est bien transmise à la bonne personne, qui vous recontactera très vite.{gardees} "
+                "Puis-je faire autre chose pour vous ?"), {"ask": "fin", "prenom": lead["prenom"],
+                                                         "contact": {k: lead[k] for k in LEAD_KEYS}}
     return ("Je n’ai pas réussi à transmettre votre demande. Écrivez-nous à contactdelphineletort@gmail.com "
             "ou appelez le 06 63 11 15 75, merci !"), None
 
@@ -427,6 +442,13 @@ def call_model(user_text: str) -> str:
     )
     return resp["choices"][0]["message"]["content"].strip()
 
+def lead_json(reply: str, lead):
+    """Réponse JSON d'un tour de fiche ; renvoie aussi les coordonnées au widget pour qu'il les garde."""
+    out = {"reply": reply, "lead": lead}
+    if isinstance(lead, dict) and lead.get("contact"):
+        out["contact"] = lead["contact"]
+    return jsonify(out)
+
 @app.route("/chat", methods=["POST"])
 def chat():
     try:
@@ -437,17 +459,18 @@ def chat():
 
         # Parcours « rappel par un humain » en cours : on continue sans appeler le modèle
         lead = data.get("lead")
+        contact = valid_contact(data.get("contact"))  # coordonnées déjà données dans cette conversation
         if isinstance(lead, dict) and lead.get("ask") == "essai":
             if is_oui(user_text):  # oui au cours d'essai -> on prend les coordonnées
-                reply, lead = lead_flow("", {"step": 0, "objet": "Demande de cours d’essai", "quoi": "demande de cours d’essai"})
-                return jsonify({"reply": reply, "lead": lead})
+                reply, lead = lead_flow("", {"step": 0, "objet": "Demande de cours d’essai", "quoi": "demande de cours d’essai"}, contact)
+                return lead_json(reply, lead)
             if is_non(user_text):
                 return jsonify({"reply": "D’accord ! Puis-je faire autre chose pour vous ?", "lead": {"ask": "fin", "prenom": ""}})
             lead = None  # autre question : on la traite normalement
         elif isinstance(lead, dict) and lead.get("ask") == "idee":
             if is_oui(user_text):
-                reply, lead = lead_flow("", {"step": 0, "objet": "Suggestion : cours de classique pour adultes", "quoi": "suggestion"})
-                return jsonify({"reply": reply, "lead": lead})
+                reply, lead = lead_flow("", {"step": 0, "objet": "Suggestion : cours de classique pour adultes", "quoi": "suggestion"}, contact)
+                return lead_json(reply, lead)
             if is_non(user_text):
                 adultes = cours_au_planning("adulte")
                 liste = ("Voici les cours adultes au planning :\n" + "\n".join(adultes) + "\n\n") if adultes else ""
@@ -460,10 +483,10 @@ def chat():
             lead = None
         if isinstance(lead, dict):
             reply, lead = lead_flow(user_text, lead)
-            return jsonify({"reply": reply, "lead": lead})
+            return lead_json(reply, lead)
         if wants_human(user_text):
-            reply, lead = lead_flow("", {"step": 0})
-            return jsonify({"reply": f"{CONTACT_HUMAIN}\n\n{reply}", "lead": lead})
+            reply, lead = lead_flow("", {"step": 0, "quoi": "demande de rappel"}, contact)
+            return lead_json(reply if contact else f"{CONTACT_HUMAIN}\n\n{reply}", lead)
 
         # compteur questions → sert aux relances/nudges
         q = int(session.get("q_count", 0)) + 1
@@ -488,8 +511,8 @@ def chat():
             # 1) Réponse modèle
             reply = call_model(user_text)
             if "[[HUMAN]]" in reply:  # le script ne sait pas → un humain
-                r2, lead = lead_flow("", {"step": 0})
-                return jsonify({"reply": f"{SE_RENSEIGNER}\n\n{r2}", "lead": lead})
+                r2, lead = lead_flow("", {"step": 0, "quoi": "demande de rappel"}, contact)
+                return lead_json(f"{SE_RENSEIGNER}\n\n{r2}", lead)
             reply = remove_ai_meta(reply)
 
             # 1.b) Promo septembre — post-traitement si pas déjà présente

@@ -195,6 +195,7 @@
     }
 
     let lead = null;
+    let contact = null;  // coordonnées déjà données : Betty ne les redemande pas
     async function send(){
       const text = inp.value.trim();
       if(!text) return;
@@ -206,11 +207,12 @@
         const res = await fetch('/chat', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ question: text, lead: lead })
+          body: JSON.stringify({ question: text, lead: lead, contact: contact })
         });
         const data = await res.json();
         thinking.classList.remove('on');
 
+        if(data.contact) contact = data.contact;
         lead = data.lead || null;  // parcours « rappel » en cours (nom, prénom, tél, email)
         const reply = data.reply || data.response || data.message || 'Désolée, je n’ai pas compris.';
         append('bot', mdToHtml(reply));
