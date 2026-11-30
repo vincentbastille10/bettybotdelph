@@ -270,6 +270,10 @@ def quick_course_answer(user_text: str) -> str | None:
                     f"\n\nPour savoir s’il reste de la place : [Faire une pré-inscription]({URLS['inscription']})")
         return CLASSIQUE_ADULTES_REPLY
 
+    # Tarifs, même mal écrits (« tarfi »)
+    if proche(t, ["tarif", "tarifs", "prix", "cout", "coute"], 0.8):
+        return f"{TARIFS_REPLY}\n\n[Consulter les tarifs]({URLS['tarifs']})"
+
     # K-Pop
     if fuzzy_has(t, KPOP_TERMS, threshold=0.40):
         return KPOP_REPLY
@@ -318,12 +322,29 @@ LEAD_QUESTIONS = ["Quel est votre nom ?", "Et votre prénom ?", "Votre numéro d
                   "Enfin, votre adresse email ?"]
 OUI = ("oui", "ouais", "ok", "okay", "d accord", "volontiers", "yes", "avec plaisir", "bien sur", "pourquoi pas", "je veux bien")
 NON = ("non", "non merci", "merci", "c est tout", "ca ira", "rien", "pas besoin", "ca sera tout", "tout est bon", "non c est bon")
-def is_oui(t: str) -> bool:
-    n = norm(t)
-    return n in OUI or n.startswith("oui ") or n.startswith("d accord ")
+import difflib
+def proche(texte: str, mots: list[str], cutoff: float = 0.8) -> bool:
+    """Un mot du texte ressemble à l'un de `mots` (fautes de frappe : « tarfi » ~ « tarif »)."""
+    return any(difflib.get_close_matches(w, mots, n=1, cutoff=cutoff) for w in norm(texte).split())
+
+ACCORD_DEBUT = ("oui", "ouais", "ok", "okay", "yes", "volontiers", "carrement", "evidemment", "absolument", "exactement", "yep")
+ACCORD_PHRASES = ("d accord", "bien sur", "avec plaisir", "pourquoi pas", "je veux bien", "je veu bien", "je veux un", "je voudrais",
+                  "ca m interesse", "ca me va", "partant", "j aimerais", "avec joie", "je suis pour")
 def is_non(t: str) -> bool:
     n = norm(t)
     return n in NON or n.startswith("non ") or n.startswith("merci ")
+def is_oui(t: str) -> bool:
+    """Accord, même avec des fautes (« je veu bien un cours d essaye »). Un refus l'emporte toujours."""
+    n = norm(t); mots = n.split()
+    refus = ("non", "nan", "jamais") if "pourquoi pas" in n else ("non", "nan", "pas", "jamais")  # « pourquoi pas » = oui
+    if not mots or is_non(t) or any(m in refus for m in mots):
+        return False
+    return (n in OUI or mots[0] in ACCORD_DEBUT or any(p in n for p in ACCORD_PHRASES)
+            or proche(n, ["oui", "ouais", "volontiers"], 0.8) or fuzzy_has(n, ["je veux bien", "d accord"], threshold=0.6))
+def dit_essai(t: str) -> bool:
+    """Le visiteur reprend « essai » à son compte (« un cours d essaye »), sans refus."""
+    mots = norm(t).split()
+    return proche(t, ["essai", "essayer", "essaye"], 0.7) and not any(m in ("non", "pas", "jamais") for m in mots)
 LEAD_KEYS = ["nom", "prenom", "telephone", "email"]
 
 def wants_human(t: str) -> bool:
@@ -544,7 +565,7 @@ def chat():
                 return jsonify({"reply": "Ravi d’avoir pu vous rendre service, à bientôt" + (f" {p}" if p else "") + " !", "lead": None})
             lead = None
         reprise = None
-        if not isinstance(lead, dict) and is_oui(user_text) and dernier_bot_propose_essai(data.get("history")):
+        if not isinstance(lead, dict) and (is_oui(user_text) or dit_essai(user_text)) and dernier_bot_propose_essai(data.get("history")):
             reply, lead = lead_flow("", {"step": 0, "objet": "Demande de cours d’essai", "quoi": "demande de cours d’essai",
                                          "contexte": contexte_visiteur(data.get("history"))}, contact)
             return lead_json(reply, lead)
@@ -562,7 +583,7 @@ def chat():
         session["q_count"] = q
 
         # 0) Réponses rapides (mots courts, typos, synonymes) — inclut K-Pop
-        demande_prix = any(w in norm(user_text) for w in ("tarif", "prix", "cout"))  # « prix … le lundi » : on donne les tarifs
+        demande_prix = any(w in norm(user_text) for w in ("tarif", "prix", "cout")) or proche(user_text, ["tarif", "tarifs", "prix", "cout", "coute"], 0.8)  # « prix … le lundi » : on donne les tarifs
         reply = (None if demande_prix else planning_du_jour(norm(user_text))) or quick_course_answer(user_text)
         if reply == CONTEMPORAIN_REPLY:
             return jsonify({"reply": reply, "lead": {"ask": "essai"}})
