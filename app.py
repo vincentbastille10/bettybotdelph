@@ -114,9 +114,19 @@ INSCRIPTION_TERMS = [
 # =========================
 SYSTEM_PROMPT = (
     "Tu es Betty, l'assistante du Centre de Danse Delphine Letort (Le Mans). Style : chaleureuse, claire, courte (3 phrases max). "
-    "Ne parle jamais d'IA. Le visiteur peut faire des fautes d'orthographe : comprends l'intention.\n"
-    "Réponds UNIQUEMENT avec les informations ci-dessous. N'invente rien (ni prix, ni horaire, ni règle). "
-    "Si l'information n'y est pas, ou si le visiteur veut parler à une personne, réponds exactement : [[HUMAN]]\n"
+    "Ne parle jamais d'IA. Le visiteur peut faire des fautes d'orthographe : comprends l'intention. "
+    "Suis le fil de la conversation : l'historique des messages précédents t'est fourni, tiens-en compte au lieu de repartir de zéro.\n"
+    "Ton objectif : transformer le visiteur en élève. Écoute ce qu'il dit (qui veut danser : lui ou un enfant ? quel âge ? quel niveau ? "
+    "quel style ?), retiens-le et ne repose jamais une question dont il a déjà donné la réponse. "
+    "Après ta réponse, fais avancer la conversation : pose UNE seule question (âge, niveau, style) si tu ne le sais pas encore, "
+    "sinon propose un cours d'essai ou la pré-inscription. Jamais deux questions à la fois.\n"
+    "Réponds avec les informations ci-dessous. N'invente rien (ni prix, ni horaire, ni règle).\n"
+    "- Si le visiteur demande une activité que le centre ne propose pas (patinage, natation…), dis-le simplement "
+    "(« Nous ne proposons pas de … ») puis cite en une phrase ce que le centre propose.\n"
+    "- Culture de la danse (ballets, danseurs…) : tu peux répondre brièvement avec la section « CULTURE DE LA DANSE » ci-dessous.\n"
+    "- Si la question concerne le centre mais que l'information n'y est pas, ou si le visiteur veut parler à une personne : "
+    "réponds exactement [[HUMAN]]\n"
+    "- Si la question n'a aucun rapport avec la danse ni avec le centre (géographie, actualité, vie privée…) : réponds exactement [[HORS_SUJET]]\n"
     "Un seul lien maximum, au format [texte](url). Pour la boutique de tenues : Petit Rat (53 avenue Bollée), sans donner de prix.\n\n"
     "=== INFORMATIONS DU SITE ===\n" + KNOWLEDGE
 )
@@ -353,6 +363,8 @@ def send_lead(lead: dict) -> bool:
     objet = lead.get("objet", "Demande de rappel")
     body = (f"{objet} via Betty\n\nNom : {lead['nom']}\nPrénom : {lead['prenom']}\n"
             f"Téléphone : {lead['telephone']}\nEmail : {lead['email']}\n")
+    if lead.get("question"):
+        body += f"\nQuestion posée au robot (sans réponse) : {lead['question']}\n"
     return mailgun_send(os.getenv("LEAD_TO", "contactdelphineletort@gmail.com"), f"{objet} — Betty", body)
 
 def lead_flow(user_text: str, lead: dict, contact: dict | None = None):
@@ -398,6 +410,8 @@ def add_more_prompt(text: str, q_count: int) -> str:
     """Relance NON systématique : 1 fois sur 3, seulement si la réponse ne finit pas déjà par une question."""
     if re.search(r"en savoir plus\s*\?", text, re.I):
         return text
+    if "?" in text:  # une seule question à la fois : la réponse en pose déjà une
+        return text
     if q_count % 3 == 0 and not text.strip().endswith("?"):
         return f"{text}\n\nSouhaitez-vous en savoir plus ?"
     return text
@@ -437,18 +451,35 @@ def extract_user_text(payload: dict) -> str:
             return v.strip()
     return ""
 
-def call_model(user_text: str) -> str:
+def call_model(user_text: str, history: list | None = None) -> str:
+    """Appel du modèle avec les derniers échanges, pour qu'il suive la conversation."""
+    passe = [{"role": "user" if r == "u" else "assistant", "content": t[:500]} for r, t in (history or [])[-6:]]
     resp = openai.ChatCompletion.create(
         model=MODEL_ID,
         temperature=0.35,
         max_tokens=300,
         request_timeout=15,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_text},
-        ],
+        messages=[{"role": "system", "content": SYSTEM_PROMPT}, *passe, {"role": "user", "content": user_text}],
     )
     return resp["choices"][0]["message"]["content"].strip()
+
+def interrompt_fiche(t: str) -> bool:
+    """Le visiteur pose une question au lieu de répondre à la fiche (nom, prénom…) : on l'écoute au lieu de la ranger comme un nom."""
+    n = norm(t)
+    return "?" in t or len(n.split()) > 6 or n.startswith(
+        ("avez vous", "avec vous", "est ce", "quel", "quand", "comment", "combien", "peut on", "y a t il", "vous avez", "je veux", "je voudrais"))
+
+QUESTION_SANS_REPONSE = ("Je vais me renseigner. Voulez-vous laisser un message pour qu’on vous rappelle ? "
+                         "Vous pouvez aussi écrire à contactdelphineletort@gmail.com ou appeler le 06 63 11 15 75.")
+HORS_SUJET_REPLY = ("Je suis l’assistante du centre de danse Delphine Letort : je peux vous renseigner sur les cours, "
+                    "les tarifs, le planning et les inscriptions. 😊 Que souhaitez-vous savoir ?")
+
+def avec_reprise(reply: str, reprise):
+    """Réponse normale ; si une fiche était en cours, on la reprend là où elle s'est arrêtée."""
+    if not isinstance(reprise, dict) or not reprise.get("step"):
+        return jsonify({"reply": reply})
+    suite = f"{reply}\n\nPour votre demande, je reprends : {LEAD_QUESTIONS[int(reprise['step']) - 1]}"
+    return jsonify({"reply": suite, "lead": reprise})
 
 def lead_json(reply: str, lead):
     """Réponse JSON d'un tour de fiche ; renvoie aussi les coordonnées au widget pour qu'il les garde."""
@@ -484,11 +515,22 @@ def chat():
                 liste = ("Voici les cours adultes au planning :\n" + "\n".join(adultes) + "\n\n") if adultes else ""
                 return jsonify({"reply": f"{liste}Pour voir s’il reste de la place : [Faire une pré-inscription]({URLS['inscription']})", "lead": None})
             lead = None
+        elif isinstance(lead, dict) and lead.get("ask") == "rappel":
+            if is_oui(user_text):
+                reply, lead = lead_flow("", {"step": 0, "quoi": "demande de rappel", "objet": "Question sans réponse",
+                                             "question": lead.get("question", "")}, contact)
+                return lead_json(reply, lead)
+            if is_non(user_text):
+                return jsonify({"reply": "D’accord ! Puis-je vous aider sur autre chose ?", "lead": {"ask": "fin", "prenom": ""}})
+            lead = None  # autre question : on la traite normalement
         elif isinstance(lead, dict) and lead.get("ask") == "fin":
             if is_non(user_text):
                 p = lead.get("prenom", "")
                 return jsonify({"reply": "Ravi d’avoir pu vous rendre service, à bientôt" + (f" {p}" if p else "") + " !", "lead": None})
             lead = None
+        reprise = None
+        if isinstance(lead, dict) and lead.get("step") and interrompt_fiche(user_text):
+            reprise, lead = lead, None  # une vraie question en pleine fiche : on y répond, puis on reprend la fiche
         if isinstance(lead, dict):
             reply, lead = lead_flow(user_text, lead)
             return lead_json(reply, lead)
@@ -518,10 +560,11 @@ def chat():
 
         if reply is None:
             # 1) Réponse modèle
-            reply = call_model(user_text)
-            if "[[HUMAN]]" in reply:  # le script ne sait pas → un humain
-                r2, lead = lead_flow("", {"step": 0, "quoi": "demande de rappel"}, contact)
-                return lead_json(f"{SE_RENSEIGNER}\n\n{r2}", lead)
+            reply = call_model(user_text, clean_messages(data.get("history")))
+            if "[[HORS_SUJET]]" in reply:  # sans rapport avec le centre : on le dit poliment
+                return avec_reprise(HORS_SUJET_REPLY, reprise)
+            if "[[HUMAN]]" in reply:  # le centre ne sait pas → on propose (sans l'imposer) de transmettre la question
+                return jsonify({"reply": QUESTION_SANS_REPONSE, "lead": {"ask": "rappel", "question": user_text[:300]}})
             reply = remove_ai_meta(reply)
 
             # 1.b) Promo septembre — post-traitement si pas déjà présente
@@ -549,7 +592,7 @@ def chat():
         if q % 2 == 0:
             reply = bulle_cta(reply, user_text, force=True)
 
-        return jsonify({"reply": reply})
+        return avec_reprise(reply, reprise)
     except Exception as e:  # ex. modèle trop lent : on renvoie vers un humain plutôt qu'une erreur
         print("chat error:", e, flush=True)
         return jsonify({"reply": f"Désolée, je n’arrive pas à répondre pour le moment. {CONTACT_HUMAIN}"})
