@@ -474,7 +474,11 @@ def extract_user_text(payload: dict) -> str:
             return v.strip()
     return ""
 
-def call_model(user_text: str, history: list | None = None) -> str:
+FICHE_EN_COURS = ("\n\nIMPORTANT : une fiche de coordonnées est déjà en cours et sera reprise juste après ta réponse par le système. "
+                  "Réponds UNIQUEMENT à la question du visiteur, en une ou deux phrases. Ne demande aucune coordonnée (nom, prénom, téléphone, email), "
+                  "ne parle pas de transmission ni de rappel, et ne pose pas de question.")
+
+def call_model(user_text: str, history: list | None = None, en_fiche: bool = False) -> str:
     """Appel du modèle avec les derniers échanges, pour qu'il suive la conversation."""
     passe = [{"role": "user" if r == "u" else "assistant", "content": t[:500]} for r, t in (history or [])[-6:]]
     resp = openai.ChatCompletion.create(
@@ -482,7 +486,8 @@ def call_model(user_text: str, history: list | None = None) -> str:
         temperature=0.35,
         max_tokens=500,
         request_timeout=15,
-        messages=[{"role": "system", "content": SYSTEM_PROMPT}, *passe, {"role": "user", "content": user_text}],
+        messages=[{"role": "system", "content": SYSTEM_PROMPT + (FICHE_EN_COURS if en_fiche else "")}, *passe,
+                  {"role": "user", "content": user_text}],
     )
     return resp["choices"][0]["message"]["content"].strip()
 
@@ -498,12 +503,20 @@ QUESTION_SANS_REPONSE = ("Je vais me renseigner. Voulez-vous laisser un message 
 HORS_SUJET_REPLY = ("Je suis l’assistante du centre de danse Delphine Letort : je peux vous renseigner sur les cours, "
                     "les tarifs, le planning et les inscriptions. 😊 Que souhaitez-vous savoir ?")
 
+def sans_fausse_promesse(reply: str) -> str:
+    """Le modèle ne transmet rien : on retire toute phrase qui promet un envoi (seule la fiche, avec ses 4 réponses, déclenche le mail)."""
+    phrases = re.split(r"(?<=[.!])\s+", reply)
+    gardees = [p for p in phrases if not re.search(r"transmett|transmis|je note votre|je vais informer|je préviens", norm(p) and p.lower()) or "?" in p]
+    return " ".join(gardees).strip() or reply
+
 def avec_reprise(reply: str, reprise):
     """Réponse normale ; si une fiche était en cours, on la reprend là où elle s'est arrêtée."""
     if not isinstance(reprise, dict) or not reprise.get("step"):
         return jsonify({"reply": reply})
-    suite = f"{reply}\n\nPour votre demande, je reprends : {LEAD_QUESTIONS[int(reprise['step']) - 1]}"
-    return jsonify({"reply": suite, "lead": reprise})
+    i = int(reprise["step"]) - 1
+    if norm(LEAD_QUESTIONS[i]) in norm(reply):  # le modèle vient déjà de reposer cette question
+        return jsonify({"reply": reply, "lead": reprise})
+    return jsonify({"reply": f"{reply}\n\nPour votre demande, je reprends : {LEAD_QUESTIONS[i]}", "lead": reprise})
 
 def contexte_visiteur(history) -> str:
     """Ses derniers messages (hors fiche de coordonnées) : de quoi rappeler avec du contexte."""
@@ -617,12 +630,15 @@ def chat():
 
         if reply is None:
             # 1) Réponse modèle
-            reply = call_model(user_text, clean_messages(data.get("history")))
+            reply = call_model(user_text, clean_messages(data.get("history")), en_fiche=bool(reprise))
             if "[[HORS_SUJET]]" in reply:  # sans rapport avec le centre : on le dit poliment
                 return avec_reprise(HORS_SUJET_REPLY, reprise)
+            if "[[HUMAN]]" in reply and reprise:  # en pleine fiche : on le dit et on reprend la fiche
+                return avec_reprise("Je n’ai pas cette information : Delphine pourra vous répondre.", reprise)
             if "[[HUMAN]]" in reply:  # le centre ne sait pas → on propose (sans l'imposer) de transmettre la question
                 return jsonify({"reply": QUESTION_SANS_REPONSE, "lead": {"ask": "rappel", "question": user_text[:300]}})
             reply = remove_ai_meta(reply)
+            reply = sans_fausse_promesse(reply)
 
             # 1.b) Promo septembre — post-traitement si pas déjà présente
             if promo_septembre_active() and wants_offer(user_text) and PROMO_MSG not in reply:
