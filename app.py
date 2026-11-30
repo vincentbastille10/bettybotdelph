@@ -202,7 +202,8 @@ def cours_au_planning(*mots: str) -> list[str]:
     for ligne in KNOWLEDGE.splitlines():
         if ligne.startswith("## "):
             jour = ligne[3:].strip()
-        elif ligne.startswith("- ") and jour and " : " in ligne:
+            jour = jour if norm(jour) in JOURS else None  # seulement les jours du planning
+        elif jour and re.match(r"- \d{1,2}h", ligne) and " : " in ligne:
             heure, nom = ligne[2:].split(" : ", 1)
             if all(norm(m) in norm(nom) for m in mots):
                 trouves.append(f"• {jour} {heure.split(' (')[0]} : {nom.strip()}")
@@ -233,9 +234,8 @@ COURSE_FAST = [
 ]
 CONTEMPORAIN_REPLY = ("Nous n’avons pas de danse contemporaine au planning, mais le Lyrical Jazz pourra peut-être vous convenir. "
                       "Souhaitez-vous un cours d’essai ?")
-CLASSIQUE_ADULTES_REPLY = ("Nous n’avons pas de cours de danse classique pour adultes pour le moment. "
-                           "Faites une pré-inscription : vous verrez les cours adultes et s’il reste de la place, "
-                           f"et Delphine vous recontactera.\n\n[Faire une pré-inscription]({URLS['inscription']})")
+CLASSIQUE_ADULTES_REPLY = ("Il n’y a pas de danse classique pour adultes au planning, mais d’autres cours adultes existent. "
+                           f"Delphine vous recontactera après votre pré-inscription.\n\n[Faire une pré-inscription]({URLS['inscription']})")
 def quick_course_answer(user_text: str) -> str | None:
     t = norm(user_text)
     if not t: return None
@@ -253,7 +253,9 @@ def quick_course_answer(user_text: str) -> str | None:
         if deja:  # lu dans le planning : un cours existe -> on le donne, la pré-inscription confirme les places
             return ("Au planning :\n" + "\n".join(deja) +
                     f"\n\nPour savoir s’il reste de la place : [Faire une pré-inscription]({URLS['inscription']})")
-        return CLASSIQUE_ADULTES_REPLY
+        adultes = cours_au_planning("adulte")  # lus dans le planning
+        liste = ("\n\nCours adultes au planning :\n" + "\n".join(adultes)) if adultes else ""
+        return CLASSIQUE_ADULTES_REPLY.replace("\n\n[", liste + "\n\nPour voir s’il reste de la place : [", 1)
 
     # K-Pop
     if fuzzy_has(t, KPOP_TERMS, threshold=0.40):
