@@ -123,6 +123,9 @@ SYSTEM_PROMPT = (
     "Réponds avec les informations ci-dessous. N'invente rien (ni prix, ni horaire, ni règle).\n"
     "- Si le visiteur demande une activité que le centre ne propose pas (patinage, natation…), dis-le simplement "
     "(« Nous ne proposons pas de … ») puis cite en une phrase ce que le centre propose.\n"
+    "- Oriente les enfants selon leur âge, d'après le planning : éveil à la danse = petite à grande section (3 à 5 ans) ; "
+    "classique : CP dès 6 ans, CE1/CE2 7-8 ans, niveau 3 : 9-11 ans, niveau 4 : 11-13 ans, niveau 5 : 13-18 ans. "
+    "Ne propose jamais l'éveil à un enfant de 6 ans ou plus.\n"
     "- Culture de la danse (ballets, danseurs…) : tu peux répondre brièvement avec la section « CULTURE DE LA DANSE » ci-dessous.\n"
     "- Si la question concerne le centre mais que l'information n'y est pas, ou si le visiteur veut parler à une personne : "
     "réponds exactement [[HUMAN]]\n"
@@ -363,6 +366,8 @@ def send_lead(lead: dict) -> bool:
     objet = lead.get("objet", "Demande de rappel")
     body = (f"{objet} via Betty\n\nNom : {lead['nom']}\nPrénom : {lead['prenom']}\n"
             f"Téléphone : {lead['telephone']}\nEmail : {lead['email']}\n")
+    if lead.get("contexte"):
+        body += f"\nCe que le visiteur a dit pendant la conversation :\n{lead['contexte']}\n"
     if lead.get("question"):
         body += f"\nQuestion posée au robot (sans réponse) : {lead['question']}\n"
     return mailgun_send(os.getenv("LEAD_TO", "contactdelphineletort@gmail.com"), f"{objet} — Betty", body)
@@ -481,6 +486,16 @@ def avec_reprise(reply: str, reprise):
     suite = f"{reply}\n\nPour votre demande, je reprends : {LEAD_QUESTIONS[int(reprise['step']) - 1]}"
     return jsonify({"reply": suite, "lead": reprise})
 
+def contexte_visiteur(history) -> str:
+    """Ses derniers messages (hors fiche de coordonnées) : de quoi rappeler avec du contexte."""
+    vus = [t for r, t in clean_messages(history) if r == "u" and len(t.split()) >= 3]  # phrases, pas les nom/prénom/téléphone de la fiche
+    return "\n".join(f"- {t[:200]}" for t in vus[-5:])
+
+def dernier_bot_propose_essai(history) -> bool:
+    """Betty vient de proposer un cours d'essai (question) : un « oui » doit lancer la fiche, pas renvoyer à la page d'inscription."""
+    bots = [t for r, t in clean_messages(history) if r == "b"]
+    return bool(bots) and "?" in bots[-1] and "essai" in norm(bots[-1])
+
 def lead_json(reply: str, lead):
     """Réponse JSON d'un tour de fiche ; renvoie aussi les coordonnées au widget pour qu'il les garde."""
     out = {"reply": reply, "lead": lead}
@@ -501,14 +516,14 @@ def chat():
         contact = valid_contact(data.get("contact"))  # coordonnées déjà données dans cette conversation
         if isinstance(lead, dict) and lead.get("ask") == "essai":
             if is_oui(user_text):  # oui au cours d'essai -> on prend les coordonnées
-                reply, lead = lead_flow("", {"step": 0, "objet": "Demande de cours d’essai", "quoi": "demande de cours d’essai"}, contact)
+                reply, lead = lead_flow("", {"step": 0, "objet": "Demande de cours d’essai", "quoi": "demande de cours d’essai", "contexte": contexte_visiteur(data.get("history"))}, contact)
                 return lead_json(reply, lead)
             if is_non(user_text):
                 return jsonify({"reply": "D’accord ! Puis-je faire autre chose pour vous ?", "lead": {"ask": "fin", "prenom": ""}})
             lead = None  # autre question : on la traite normalement
         elif isinstance(lead, dict) and lead.get("ask") == "idee":
             if is_oui(user_text):
-                reply, lead = lead_flow("", {"step": 0, "objet": "Suggestion : cours de classique pour adultes", "quoi": "suggestion"}, contact)
+                reply, lead = lead_flow("", {"step": 0, "objet": "Suggestion : cours de classique pour adultes", "quoi": "suggestion", "contexte": contexte_visiteur(data.get("history"))}, contact)
                 return lead_json(reply, lead)
             if is_non(user_text):
                 adultes = cours_au_planning("adulte")
@@ -529,6 +544,10 @@ def chat():
                 return jsonify({"reply": "Ravi d’avoir pu vous rendre service, à bientôt" + (f" {p}" if p else "") + " !", "lead": None})
             lead = None
         reprise = None
+        if not isinstance(lead, dict) and is_oui(user_text) and dernier_bot_propose_essai(data.get("history")):
+            reply, lead = lead_flow("", {"step": 0, "objet": "Demande de cours d’essai", "quoi": "demande de cours d’essai",
+                                         "contexte": contexte_visiteur(data.get("history"))}, contact)
+            return lead_json(reply, lead)
         if isinstance(lead, dict) and lead.get("step") and interrompt_fiche(user_text):
             reprise, lead = lead, None  # une vraie question en pleine fiche : on y répond, puis on reprend la fiche
         if isinstance(lead, dict):
