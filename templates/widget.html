@@ -190,7 +190,7 @@
     }
 
     function mdToHtml(md){
-      return md.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      return md.replace(/\*\*/g, '').replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
         (_m, text, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`);
     }
 

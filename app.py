@@ -219,9 +219,15 @@ COURSE_FAST = [
     # “barre au sol” → on ne promet pas un cours non listé, on oriente poliment
     ("barre", "Je vérifie la disponibilité d’un cours de type **barre au sol** au planning."),
 ]
+CONTEMPORAIN_REPLY = ("Nous n’avons pas de danse contemporaine au planning, mais le Lyrical Jazz pourra peut-être vous convenir. "
+                      "Souhaitez-vous un cours d’essai ?")
 def quick_course_answer(user_text: str) -> str | None:
     t = norm(user_text)
     if not t: return None
+
+    # Contemporain : pas au planning -> on propose le Lyrical Jazz puis un cours d'essai
+    if fuzzy_has(t, ["contemporain", "contemporaine"], threshold=0.6):
+        return CONTEMPORAIN_REPLY
 
     # K-Pop
     if fuzzy_has(t, KPOP_TERMS, threshold=0.40):
@@ -261,10 +267,20 @@ def quick_course_answer(user_text: str) -> str | None:
 # =========================
 HUMAN_TERMS = ["humain", "vraie personne", "parler a quelqu", "parler avec quelqu", "conseiller", "conseillere", "rappel",
                "rappeler", "parler a delphine", "parler avec delphine", "etre contacte", "appelez moi"]
-CONTACT_HUMAIN = ("Pour échanger avec une personne : **contactdelphineletort@gmail.com** ou **06 63 11 15 75**. "
+CONTACT_HUMAIN = ("Pour échanger avec une personne : contactdelphineletort@gmail.com ou 06 63 11 15 75. "
                   "Je peux aussi transmettre votre demande pour qu’on vous rappelle.")
-LEAD_QUESTIONS = ["Quel est votre **nom** ?", "Et votre **prénom** ?", "Votre **numéro de téléphone** (mobile de préférence) ?",
-                  "Enfin, votre **adresse email** ?"]
+SE_RENSEIGNER = ("Je vais me renseigner. Je peux transmettre votre demande pour qu’on vous rappelle, "
+                 "ou vous pouvez écrire à contactdelphineletort@gmail.com ou appeler le 06 63 11 15 75.")
+LEAD_QUESTIONS = ["Quel est votre nom ?", "Et votre prénom ?", "Votre numéro de téléphone (mobile de préférence) ?",
+                  "Enfin, votre adresse email ?"]
+OUI = ("oui", "ouais", "ok", "okay", "d accord", "volontiers", "yes", "avec plaisir", "bien sur", "pourquoi pas", "je veux bien")
+NON = ("non", "non merci", "merci", "c est tout", "ca ira", "rien", "pas besoin", "ca sera tout", "tout est bon", "non c est bon")
+def is_oui(t: str) -> bool:
+    n = norm(t)
+    return n in OUI or n.startswith("oui ") or n.startswith("d accord ")
+def is_non(t: str) -> bool:
+    n = norm(t)
+    return n in NON or n.startswith("non ") or n.startswith("merci ")
 LEAD_KEYS = ["nom", "prenom", "telephone", "email"]
 
 def wants_human(t: str) -> bool:
@@ -278,12 +294,13 @@ def send_lead(lead: dict) -> bool:
         print("LEAD (mail non configuré):", lead, flush=True)
         return False
     import urllib.request, urllib.parse, base64
-    body = (f"Demande de rappel via Betty\n\nNom : {lead['nom']}\nPrénom : {lead['prenom']}\n"
+    objet = lead.get("objet", "Demande de rappel")
+    body = (f"{objet} via Betty\n\nNom : {lead['nom']}\nPrénom : {lead['prenom']}\n"
             f"Téléphone : {lead['telephone']}\nEmail : {lead['email']}\n")
     data = urllib.parse.urlencode({
         "from": os.getenv("MAILGUN_FROM_EMAIL", f"Betty <betty@{dom}>"),
         "to": os.getenv("LEAD_TO", "contactdelphineletort@gmail.com"),
-        "subject": "Demande de rappel — Betty",
+        "subject": f"{objet} — Betty",
         "text": body,
     }).encode()
     req = urllib.request.Request(f"https://api.mailgun.net/v3/{dom}/messages", data=data)
@@ -308,9 +325,11 @@ def lead_flow(user_text: str, lead: dict):
     if step < len(LEAD_KEYS):
         return LEAD_QUESTIONS[step], {**lead, "step": step + 1}
     if send_lead(lead):
-        return f"Merci {lead['prenom']} ! Votre demande est transmise, on vous rappelle très vite. 😊", None
-    return ("Je n’ai pas réussi à transmettre votre demande. Écrivez-nous à **contactdelphineletort@gmail.com** "
-            "ou appelez le **06 63 11 15 75**, merci !"), None
+        quoi = "demande de cours d’essai" if lead.get("objet") else "demande"
+        return (f"Merci {lead['prenom']} ! Votre {quoi} est bien transmise à la bonne personne, qui vous recontactera très vite. "
+                "Puis-je faire autre chose pour vous ?"), {"ask": "fin", "prenom": lead["prenom"]}
+    return ("Je n’ai pas réussi à transmettre votre demande. Écrivez-nous à contactdelphineletort@gmail.com "
+            "ou appelez le 06 63 11 15 75, merci !"), None
 
 # =========================
 # Helpers de sortie
@@ -392,6 +411,18 @@ def chat():
 
         # Parcours « rappel par un humain » en cours : on continue sans appeler le modèle
         lead = data.get("lead")
+        if isinstance(lead, dict) and lead.get("ask") == "essai":
+            if is_oui(user_text):  # oui au cours d'essai -> on prend les coordonnées
+                reply, lead = lead_flow("", {"step": 0, "objet": "Demande de cours d’essai"})
+                return jsonify({"reply": reply, "lead": lead})
+            if is_non(user_text):
+                return jsonify({"reply": "D’accord ! Puis-je faire autre chose pour vous ?", "lead": {"ask": "fin", "prenom": ""}})
+            lead = None  # autre question : on la traite normalement
+        elif isinstance(lead, dict) and lead.get("ask") == "fin":
+            if is_non(user_text):
+                p = lead.get("prenom", "")
+                return jsonify({"reply": "Ravi d’avoir pu vous rendre service, à bientôt" + (f" {p}" if p else "") + " !", "lead": None})
+            lead = None
         if isinstance(lead, dict):
             reply, lead = lead_flow(user_text, lead)
             return jsonify({"reply": reply, "lead": lead})
@@ -405,6 +436,8 @@ def chat():
 
         # 0) Réponses rapides (mots courts, typos, synonymes) — inclut K-Pop
         reply = planning_du_jour(norm(user_text)) or quick_course_answer(user_text)
+        if reply == CONTEMPORAIN_REPLY:
+            return jsonify({"reply": reply, "lead": {"ask": "essai"}})
 
         # 0.b) Promo septembre — insertion proactive même si quick_course_answer a répondu
         if promo_septembre_active() and wants_offer(user_text):
@@ -419,7 +452,7 @@ def chat():
             reply = call_model(user_text)
             if "[[HUMAN]]" in reply:  # le script ne sait pas → un humain
                 r2, lead = lead_flow("", {"step": 0})
-                return jsonify({"reply": f"Je préfère vous laisser la bonne réponse : {CONTACT_HUMAIN}\n\n{r2}", "lead": lead})
+                return jsonify({"reply": f"{SE_RENSEIGNER}\n\n{r2}", "lead": lead})
             reply = remove_ai_meta(reply)
 
             # 1.b) Promo septembre — post-traitement si pas déjà présente
