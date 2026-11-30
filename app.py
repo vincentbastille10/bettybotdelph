@@ -313,21 +313,18 @@ def wants_human(t: str) -> bool:
     n = norm(t)
     return any(norm(k) in n for k in HUMAN_TERMS) or fuzzy_has(n, ["humain", "rappeler", "rappel"], threshold=0.5)
 
-def send_lead(lead: dict) -> bool:
-    """Mailgun si configuré (MAILGUN_API_KEY, MAILGUN_DOMAIN, MAILGUN_FROM_EMAIL) ; sinon False."""
+def mailgun_send(to: str, subject: str, text: str) -> bool:
+    """Envoi Mailgun (MAILGUN_API_KEY, MAILGUN_DOMAIN, MAILGUN_FROM_EMAIL) ; False si non configuré ou en échec."""
     key, dom = os.getenv("MAILGUN_API_KEY", ""), os.getenv("MAILGUN_DOMAIN", "")
     if not (key and dom):
-        print("LEAD (mail non configuré):", lead, flush=True)
+        print("MAIL (non configuré):", subject, flush=True)
         return False
     import urllib.request, urllib.parse, base64
-    objet = lead.get("objet", "Demande de rappel")
-    body = (f"{objet} via Betty\n\nNom : {lead['nom']}\nPrénom : {lead['prenom']}\n"
-            f"Téléphone : {lead['telephone']}\nEmail : {lead['email']}\n")
     data = urllib.parse.urlencode({
         "from": os.getenv("MAILGUN_FROM_EMAIL", f"Betty <betty@{dom}>"),
-        "to": os.getenv("LEAD_TO", "contactdelphineletort@gmail.com"),
-        "subject": f"{objet} — Betty",
-        "text": body,
+        "to": to,
+        "subject": " ".join(subject.split()),
+        "text": text,
     }).encode()
     req = urllib.request.Request(f"https://api.mailgun.net/v3/{dom}/messages", data=data)
     req.add_header("Authorization", "Basic " + base64.b64encode(f"api:{key}".encode()).decode())
@@ -335,8 +332,15 @@ def send_lead(lead: dict) -> bool:
         urllib.request.urlopen(req, timeout=10)
         return True
     except Exception as e:
-        print("LEAD (envoi échoué):", e, lead, flush=True)
+        print("MAIL (envoi échoué):", e, subject, flush=True)
         return False
+
+def send_lead(lead: dict) -> bool:
+    """Demande de rappel / d'essai / suggestion -> LEAD_TO (par défaut Delphine)."""
+    objet = lead.get("objet", "Demande de rappel")
+    body = (f"{objet} via Betty\n\nNom : {lead['nom']}\nPrénom : {lead['prenom']}\n"
+            f"Téléphone : {lead['telephone']}\nEmail : {lead['email']}\n")
+    return mailgun_send(os.getenv("LEAD_TO", "contactdelphineletort@gmail.com"), f"{objet} — Betty", body)
 
 def lead_flow(user_text: str, lead: dict):
     """Un tour du parcours nom → prénom → téléphone → email. Renvoie (réponse, nouvel état)."""
@@ -521,6 +525,72 @@ def chat():
     except Exception as e:  # ex. modèle trop lent : on renvoie vers un humain plutôt qu'une erreur
         print("chat error:", e, flush=True)
         return jsonify({"reply": f"Désolée, je n’arrive pas à répondre pour le moment. {CONTACT_HUMAIN}"})
+
+# =========================
+# Conversation complète -> mail à TRANSCRIPT_TO (variable Vercel ; rien n'est envoyé si elle est vide)
+# =========================
+TOPICS = [
+    ("Tarifs", ("tarif", "prix", "cout", "combien")),
+    ("Planning / horaires", tuple(JOURS) + ("planning", "horaire", "heure")),
+    ("Inscription / pré-inscription", ("inscri",)),
+    ("Cours d’essai", ("essai",)),
+    ("Classique", ("classique", "clasique")),
+    ("Contemporain", ("contemp",)),
+    ("Jazz / Street / K-Pop", ("jazz", "street", "kpop", "k pop")),
+    ("Tenues / boutique", ("tenue", "chausson", "justaucorps", "petit rat")),
+    ("Contact / rappel", ("humain", "rappel", "contact", "parler")),
+]
+MAX_MSG, MAX_CHARS = 60, 1500
+
+def clean_messages(raw) -> list[tuple[str, str]]:
+    out = []
+    for m in (raw if isinstance(raw, list) else [])[:MAX_MSG]:
+        if isinstance(m, dict) and m.get("r") in ("u", "b") and isinstance(m.get("t"), str) and m["t"].strip():
+            out.append((m["r"], m["t"].strip()[:MAX_CHARS]))
+    return out
+
+def summarize_conversation(msgs: list[tuple[str, str]], reason: str) -> str:
+    """Résumé scripté (sans appel au modèle) : sujets, coordonnées laissées, question sans réponse."""
+    visiteur = [t for r, t in msgs if r == "u"]
+    lignes, coords, reponses_fiche = [], {}, set()
+    for i, (r, t) in enumerate(msgs[:-1]):  # une question de la fiche suivie de la réponse du visiteur
+        if r == "b":
+            # questions de la fiche + relances « numéro trop court / email incomplet » (la dernière réponse compte)
+            for q, cle in list(zip(LEAD_QUESTIONS, LEAD_KEYS)) + [("Ce numéro semble", "telephone"), ("Cette adresse email semble", "email")]:
+                if (t.endswith(q) or t.startswith(q)) and msgs[i + 1][0] == "u":
+                    coords[cle] = msgs[i + 1][1]
+                    reponses_fiche.add(i + 1)
+    # sujets : seulement les vraies questions, pas les réponses à la fiche de coordonnées
+    questions = norm(" ".join(t for i, (r, t) in enumerate(msgs) if r == "u" and i not in reponses_fiche))
+    sujets = [nom for nom, mots in TOPICS if any(w in questions for w in mots)] or ["Autre"]
+    lignes += [f"Sujets : {', '.join(sujets)}", f"Messages du visiteur : {len(visiteur)}"]
+    transmis = [t for r, t in msgs if r == "b" and "est bien transmise" in t]
+    if transmis:
+        lignes.append("Demande transmise à Delphine : oui (" + ("suggestion" if "suggestion" in transmis[-1] else
+                      "cours d’essai" if "essai" in transmis[-1] else "rappel") + ")")
+    elif coords:
+        lignes.append("Coordonnées commencées mais demande non transmise")
+    if coords:
+        lignes.append("Coordonnées : " + " / ".join(f"{k} {coords[k]}" for k in LEAD_KEYS if k in coords))
+    for i, (r, t) in enumerate(msgs):
+        if r == "b" and "Je vais me renseigner" in t and i > 0 and msgs[i - 1][0] == "u":
+            lignes.append("Question sans réponse de Betty : " + msgs[i - 1][1])
+    lignes.append("Fin détectée : " + {"fin": "Betty a pris congé", "inactif": "visiteur inactif", "page": "page fermée"}.get(reason, reason))
+    return "\n".join(lignes)
+
+@app.route("/transcript", methods=["POST"])
+def transcript():
+    to = os.getenv("TRANSCRIPT_TO", "")
+    data = request.get_json(force=True, silent=True) or {}
+    msgs = clean_messages(data.get("messages"))
+    if not to or not any(r == "u" for r, _ in msgs) or not any(r == "b" for r, _ in msgs):
+        return "", 204
+    reason = str(data.get("reason", ""))[:20]
+    resume = summarize_conversation(msgs, reason)
+    corps = resume + "\n\n----- Conversation -----\n" + "\n".join(("Visiteur : " if r == "u" else "Betty : ") + t for r, t in msgs)
+    premier = next(t for r, t in msgs if r == "u")
+    mailgun_send(to, f"Betty — conversation : {premier[:60]}", corps)
+    return "", 204
 
 @app.route("/healthz")
 def healthz():
