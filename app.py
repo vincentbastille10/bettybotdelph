@@ -225,6 +225,8 @@ COURSE_FAST = [
     ("debutant", "Oui, les **débutants** sont bienvenus : on vous oriente vers un cours adapté."),
     ("tarifs", TARIFS_REPLY),
     ("prix", TARIFS_REPLY),
+    ("coute", TARIFS_REPLY),
+    ("combien", TARIFS_REPLY),
     ("planning", "Voici le planning des cours."),
     ("adresse", "Le studio est au **53 avenue Bollée, Le Mans**."),
     ("studio", "Le studio est au **53 avenue Bollée, Le Mans**."),
@@ -276,7 +278,7 @@ def quick_course_answer(user_text: str) -> str | None:
     # Mots très courts (synonymes, fautes)
     for kw, sentence in COURSE_FAST:
         if fuzzy_has(t, [kw], threshold=0.40):
-            if kw in ("tarifs", "prix"):
+            if kw in ("tarifs", "prix", "coute", "combien"):
                 return f"{sentence}\n\n[Consulter les tarifs]({URLS['tarifs']})"
             if kw in ("planning", "adresse", "studio"):
                 key = "planning" if kw == "planning" else "plan"
@@ -292,7 +294,9 @@ def quick_course_answer(user_text: str) -> str | None:
 # Rappel par un humain (état renvoyé par le widget, pas de cookie)
 # =========================
 HUMAN_TERMS = ["humain", "vraie personne", "parler a quelqu", "parler avec quelqu", "conseiller", "conseillere", "rappel",
-               "rappeler", "parler a delphine", "parler avec delphine", "etre contacte", "appelez moi"]
+               "rappeler", "parler a delphine", "parler avec delphine", "etre contacte", "appelez moi",
+               # demandes qui concernent un dossier existant : seule une personne peut y répondre
+               "annul", "desinscri", "rembours", "resili", "arreter les cours", "quitter les cours"]
 CONTACT_HUMAIN = ("Pour échanger avec une personne : contactdelphineletort@gmail.com ou 06 63 11 15 75. "
                   "Je peux aussi transmettre votre demande pour qu’on vous rappelle.")
 SE_RENSEIGNER = ("Je vais me renseigner. Je peux transmettre votre demande pour qu’on vous rappelle, "
@@ -411,7 +415,7 @@ def remove_ai_meta(reply: str) -> str:
 WIX_BULLE = f"💡 Pour vous inscrire, rendez-vous sur la page d'inscription : [S'inscrire en ligne]({URLS['inscription']})"
 def bulle_cta(text: str, user_text: str, force: bool = False) -> str:
     if force or fuzzy_has(user_text, INSCRIPTION_TERMS):
-        if WIX_BULLE not in text:
+        if WIX_BULLE not in text and URLS["inscription"] not in text:
             return f"{text}\n\n{WIX_BULLE}"
     return text
 
@@ -497,7 +501,8 @@ def chat():
         session["q_count"] = q
 
         # 0) Réponses rapides (mots courts, typos, synonymes) — inclut K-Pop
-        reply = planning_du_jour(norm(user_text)) or quick_course_answer(user_text)
+        demande_prix = any(w in norm(user_text) for w in ("tarif", "prix", "cout"))  # « prix … le lundi » : on donne les tarifs
+        reply = (None if demande_prix else planning_du_jour(norm(user_text))) or quick_course_answer(user_text)
         if reply == CONTEMPORAIN_REPLY:
             return jsonify({"reply": reply, "lead": {"ask": "essai"}})
         if reply == CLASSIQUE_ADULTES_REPLY:
